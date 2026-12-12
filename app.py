@@ -1,82 +1,45 @@
 
 from flask import Flask, request, redirect, session
-from werkzeug.utils import secure_filename
 from werkzeug.security import generate_password_hash, check_password_hash
+from supabase import create_client
+from html import escape
 import os
 import secrets
 import uuid
-import sqlite3
-from html import escape
+
+# -------------------------
+# NASTAVENÍ
+# -------------------------
 
 app = Flask(__name__)
-app.secret_key = secrets.token_hex(32)
+
+secret_key = os.environ.get("FLASK_SECRET_KEY")
+if not secret_key:
+    raise RuntimeError("Chybí FLASK_SECRET_KEY v Renderu.")
+
+app.secret_key = secret_key
 app.config["MAX_CONTENT_LENGTH"] = 8 * 1024 * 1024
+app.config["SESSION_COOKIE_SECURE"] = True
+app.config["SESSION_COOKIE_HTTPONLY"] = True
+app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
+app.permanent_session_lifetime = 60 * 60 * 24 * 30
 
-# Nastav si nove heslo spravce!
-ADMIN_PASSWORD = "ZMĚŇ_SI_HESLO"
+SUPABASE_URL = os.environ.get("SUPABASE_URL")
+SUPABASE_KEY = os.environ.get("SUPABASE_KEY")
+ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "")
 
-UPLOAD_FOLDER = "static/uploads"
-os.makedirs(UPLOAD_FOLDER, exist_ok=True)
+if not SUPABASE_URL or not SUPABASE_KEY:
+    raise RuntimeError("Chybí Supabase údaje v Renderu.")
 
+supabase = create_client(SUPABASE_URL, SUPABASE_KEY)
+
+BUCKET = "photos"
 ALLOWED = {"jpg", "jpeg", "png", "gif", "webp"}
 
 
-def databaze():
-    return sqlite3.connect("pixora.db")
-
-
-def vytvor_databazi():
-    db = databaze()
-
-    db.execute("""
-        CREATE TABLE IF NOT EXISTS users (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            username TEXT UNIQUE NOT NULL,
-            password TEXT NOT NULL
-        )
-    """)
-
-    db.execute("""
-        CREATE TABLE IF NOT EXISTS posts (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            filename TEXT NOT NULL,
-            user_id INTEGER,
-            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-        )
-    """)
-
-    db.execute("""
-        CREATE TABLE IF NOT EXISTS likes (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            post_id INTEGER NOT NULL,
-            user_id INTEGER NOT NULL,
-            UNIQUE(post_id, user_id)
-        )
-    """)
-
-    db.execute("""
-        CREATE TABLE IF NOT EXISTS comments (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            post_id INTEGER NOT NULL,
-            user_id INTEGER NOT NULL,
-            content TEXT NOT NULL,
-            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-        )
-    """)
-
-    db.execute("""
-        CREATE TABLE IF NOT EXISTS profiles (
-            user_id INTEGER PRIMARY KEY,
-            avatar TEXT
-        )
-    """)
-
-    db.commit()
-    db.close()
-
-
-vytvor_databazi()
-
+# -------------------------
+# POMOCNÉ FUNKCE
+# -------------------------
 
 def csrf_token():
     if "csrf" not in session:
@@ -89,6 +52,16 @@ def over_csrf():
         request.form.get("csrf", ""),
         session.get("csrf", "")
     )
+
+
+def prihlasen():
+    return "user_id" in session
+
+
+def url_fotky(nazev):
+    if not nazev:
+        return ""
+    return supabase.storage.from_(BUCKET).get_public_url(nazev)
 
 
 def stranka(telo, nadpis="Pixora"):
@@ -231,6 +204,10 @@ def stranka(telo, nadpis="Pixora"):
     """
 
 
+# -------------------------
+# REGISTRACE
+# -------------------------
+
 @app.route("/register", methods=["GET", "POST"])
 def register():
     chyba = ""
@@ -249,27 +226,23 @@ def register():
             elif len(password) < 8:
                 chyba = "Heslo musí mít alespoň 8 znaků."
             else:
-                db = databaze()
                 try:
-                    db.execute(
-                        "INSERT INTO users (username, password) VALUES (?, ?)",
-                        (username, generate_password_hash(password))
-                    )
-                    db.commit()
+                    vysledek = supabase.table("users").insert({
+                        "username": username,
+                        "password": generate_password_hash(password)
+                    }).execute()
 
-                    user = db.execute(
-                        "SELECT id FROM users WHERE username = ?",
-                        (username,)
-                    ).fetchone()
+                    user = vysledek.data[0]
 
                     session.clear()
-                    session["user_id"] = user[0]
+                    session.permanent = True
+                    session["user_id"] = user["id"]
                     session["username"] = username
+
                     return redirect("/")
-                except sqlite3.IntegrityError:
-                    chyba = "Tato přezdívka už existuje."
-                finally:
-                    db.close()
+
+                except Exception:
+                    chyba = "Tato přezdívka už existuje nebo nastala chyba."
 
     telo = f"""
     <div class="card">
@@ -288,6 +261,10 @@ def register():
     return stranka(telo, "Registrace")
 
 
+# -------------------------
+# PŘIHLÁŠENÍ
+# -------------------------
+
 @app.route("/login", methods=["GET", "POST"])
 def login():
     chyba = ""
@@ -299,20 +276,25 @@ def login():
             username = request.form.get("username", "").strip()
             password = request.form.get("password", "")
 
-            db = databaze()
-            user = db.execute(
-                "SELECT id, username, password FROM users WHERE username = ?",
-                (username,)
-            ).fetchone()
-            db.close()
+            try:
+                vysledek = supabase.table("users").select(
+                    "id,username,password"
+                ).eq("username", username).execute()
 
-            if user and check_password_hash(user[2], password):
-                session.clear()
-                session["user_id"] = user[0]
-                session["username"] = user[1]
-                return redirect("/")
-            else:
+                if vysledek.data:
+                    user = vysledek.data[0]
+
+                    if check_password_hash(user["password"], password):
+                        session.clear()
+                        session.permanent = True
+                        session["user_id"] = user["id"]
+                        session["username"] = user["username"]
+                        return redirect("/")
+
                 chyba = "Špatná přezdívka nebo heslo."
+
+            except Exception:
+                chyba = "Chyba připojení k databázi."
 
     telo = f"""
     <div class="card">
@@ -330,6 +312,10 @@ def login():
     return stranka(telo, "Přihlášení")
 
 
+# -------------------------
+# ODHLÁŠENÍ
+# -------------------------
+
 @app.route("/logout", methods=["POST"])
 def logout():
     if not over_csrf():
@@ -339,9 +325,13 @@ def logout():
     return redirect("/login")
 
 
+# -------------------------
+# HLAVNÍ STRÁNKA A FOTKY
+# -------------------------
+
 @app.route("/", methods=["GET", "POST"])
 def domov():
-    if "user_id" not in session:
+    if not prihlasen():
         return redirect("/login")
 
     if request.method == "POST":
@@ -351,33 +341,57 @@ def domov():
         fotka = request.files.get("fotka")
 
         if fotka and fotka.filename:
-            nazev = secure_filename(fotka.filename)
+            nazev = fotka.filename
 
-            if "." in nazev:
-                pripona = nazev.rsplit(".", 1)[-1].lower()
+            if "." not in nazev:
+                return "Neplatný soubor.", 400
 
-                if pripona in ALLOWED:
-                    novy_nazev = uuid.uuid4().hex + "." + pripona
-                    fotka.save(os.path.join(UPLOAD_FOLDER, novy_nazev))
+            pripona = nazev.rsplit(".", 1)[-1].lower()
 
-                    db = databaze()
-                    db.execute(
-                        "INSERT INTO posts (filename, user_id) VALUES (?, ?)",
-                        (novy_nazev, session["user_id"])
-                    )
-                    db.commit()
-                    db.close()
+            if pripona not in ALLOWED:
+                return "Tento typ souboru není povolen.", 400
+
+            novy_nazev = uuid.uuid4().hex + "." + pripona
+
+            try:
+                obsah = fotka.read()
+                supabase.storage.from_(BUCKET).upload(
+                    novy_nazev,
+                    obsah,
+                    {
+                        "content-type": fotka.mimetype or "image/jpeg",
+                        "upsert": "false"
+                    }
+                )
+
+                supabase.table("posts").insert({
+                    "filename": novy_nazev,
+                    "user_id": session["user_id"]
+                }).execute()
+
+            except Exception:
+                return "Fotku se nepodařilo nahrát.", 500
 
         return redirect("/")
 
-    db = databaze()
-    prispevky = db.execute("""
-        SELECT posts.id, posts.filename, users.username, profiles.avatar
-        FROM posts
-        JOIN users ON posts.user_id = users.id
-        LEFT JOIN profiles ON profiles.user_id = users.id
-        ORDER BY posts.id DESC
-    """).fetchall()
+    try:
+        prispevky = supabase.table("posts").select(
+            "id,filename,user_id,created_at"
+        ).order("created_at", desc=True).execute().data
+
+        uzivatele = supabase.table("users").select(
+            "id,username"
+        ).execute().data
+
+        profily = supabase.table("profiles").select(
+            "user_id,avatar"
+        ).execute().data
+
+        uzivatele_map = {u["id"]: u["username"] for u in uzivatele}
+        profily_map = {p["user_id"]: p["avatar"] for p in profily}
+
+    except Exception:
+        return "Nepodařilo se načíst příspěvky.", 500
 
     telo = f"""
     <div class="card">
@@ -399,31 +413,35 @@ def domov():
     <h2>Galerie</h2>
     """
 
-    for post_id, fotka, autor, avatar in prispevky:
-        pocet_lajku = db.execute(
-            "SELECT COUNT(*) FROM likes WHERE post_id = ?",
-            (post_id,)
-        ).fetchone()[0]
+    for post in prispevky:
+        post_id = post["id"]
+        fotka = post["filename"]
+        autor = uzivatele_map.get(post["user_id"], "Neznámý uživatel")
+        avatar = profily_map.get(post["user_id"])
 
-        muj_like = db.execute(
-            "SELECT id FROM likes WHERE post_id = ? AND user_id = ?",
-            (post_id, session["user_id"])
-        ).fetchone()
+        try:
+            lajky = supabase.table("likes").select(
+                "id,user_id"
+            ).eq("post_id", post_id).execute().data
 
-        komentare = db.execute("""
-            SELECT users.username, comments.content
-            FROM comments
-            JOIN users ON comments.user_id = users.id
-            WHERE comments.post_id = ?
-            ORDER BY comments.id ASC
-        """, (post_id,)).fetchall()
+            komentare = supabase.table("comments").select(
+                "user_id,content"
+            ).eq("post_id", post_id).order("created_at").execute().data
 
-        if avatar and os.path.isfile(os.path.join(UPLOAD_FOLDER, avatar)):
+        except Exception:
+            lajky = []
+            komentare = []
+
+        pocet_lajku = len(lajky)
+        muj_like = any(
+            like["user_id"] == session["user_id"] for like in lajky
+        )
+
+        avatar_html = ""
+        if avatar:
             avatar_html = (
-                f'<img class="avatar" src="/static/uploads/{escape(avatar)}">'
+                f'<img class="avatar" src="{escape(url_fotky(avatar))}">'
             )
-        else:
-            avatar_html = ""
 
         telo += f"""
         <div class="photo">
@@ -432,7 +450,7 @@ def domov():
                 <b>{escape(autor)}</b>
             </div>
 
-            <img src="/static/uploads/{escape(fotka)}" alt="Fotka">
+            <img src="{escape(url_fotky(fotka))}" alt="Fotka">
 
             <form method="POST" action="/like/{post_id}">
                 <input type="hidden" name="csrf" value="{csrf_token()}">
@@ -444,10 +462,14 @@ def domov():
             <h3>Komentáře</h3>
         """
 
-        for komentujici, obsah in komentare:
+        for komentar in komentare:
+            jmeno = uzivatele_map.get(
+                komentar["user_id"], "Neznámý uživatel"
+            )
+
             telo += f"""
             <div class="comment">
-                <b>{escape(komentujici)}</b>: {escape(obsah)}
+                <b>{escape(jmeno)}</b>: {escape(komentar["content"])}
             </div>
             """
 
@@ -470,46 +492,51 @@ def domov():
 
         telo += "</div>"
 
-    db.close()
-
     if not prispevky:
         telo += '<p class="muted">Zatím tu nejsou žádné fotky.</p>'
 
     return stranka(telo)
 
 
+# -------------------------
+# LAJKY
+# -------------------------
+
 @app.route("/like/<int:post_id>", methods=["POST"])
 def like_post(post_id):
-    if "user_id" not in session or not over_csrf():
+    if not prihlasen() or not over_csrf():
         return "Nemáš oprávnění.", 403
 
-    db = databaze()
+    try:
+        existuje = supabase.table("likes").select(
+            "id"
+        ).eq("post_id", post_id).eq(
+            "user_id", session["user_id"]
+        ).execute().data
 
-    existuje = db.execute(
-        "SELECT id FROM likes WHERE post_id = ? AND user_id = ?",
-        (post_id, session["user_id"])
-    ).fetchone()
+        if existuje:
+            supabase.table("likes").delete().eq(
+                "post_id", post_id
+            ).eq("user_id", session["user_id"]).execute()
+        else:
+            supabase.table("likes").insert({
+                "post_id": post_id,
+                "user_id": session["user_id"]
+            }).execute()
 
-    if existuje:
-        db.execute(
-            "DELETE FROM likes WHERE post_id = ? AND user_id = ?",
-            (post_id, session["user_id"])
-        )
-    else:
-        db.execute(
-            "INSERT INTO likes (post_id, user_id) VALUES (?, ?)",
-            (post_id, session["user_id"])
-        )
-
-    db.commit()
-    db.close()
+    except Exception:
+        return "Nepodařilo se uložit lajk.", 500
 
     return redirect("/")
 
 
+# -------------------------
+# KOMENTÁŘE
+# -------------------------
+
 @app.route("/comment/<int:post_id>", methods=["POST"])
 def add_comment(post_id):
-    if "user_id" not in session or not over_csrf():
+    if not prihlasen() or not over_csrf():
         return "Nemáš oprávnění.", 403
 
     obsah = request.form.get("content", "").strip()
@@ -517,81 +544,83 @@ def add_comment(post_id):
     if not obsah or len(obsah) > 300:
         return "Komentář musí mít 1 až 300 znaků.", 400
 
-    db = databaze()
-    existuje = db.execute(
-        "SELECT id FROM posts WHERE id = ?", (post_id,)
-    ).fetchone()
+    try:
+        existuje = supabase.table("posts").select(
+            "id"
+        ).eq("id", post_id).execute().data
 
-    if not existuje:
-        db.close()
-        return "Příspěvek neexistuje.", 404
+        if not existuje:
+            return "Příspěvek neexistuje.", 404
 
-    db.execute(
-        "INSERT INTO comments (post_id, user_id, content) VALUES (?, ?, ?)",
-        (post_id, session["user_id"], obsah)
-    )
+        supabase.table("comments").insert({
+            "post_id": post_id,
+            "user_id": session["user_id"],
+            "content": obsah
+        }).execute()
 
-    db.commit()
-    db.close()
+    except Exception:
+        return "Komentář se nepodařilo uložit.", 500
 
     return redirect("/")
 
 
+# -------------------------
+# PROFIL
+# -------------------------
+
 @app.route("/profile", methods=["GET", "POST"])
 def profile():
-    if "user_id" not in session:
+    if not prihlasen():
         return redirect("/login")
 
     user_id = session["user_id"]
     chyba = ""
 
-    db = databaze()
-
-    if request.method == "POST":
-        if not over_csrf():
-            chyba = "Neplatný požadavek."
-        else:
-            avatar = request.form.get("avatar", "")
-
-            if avatar:
-                vlastni_fotka = db.execute(
-                    "SELECT id FROM posts WHERE filename = ? AND user_id = ?",
-                    (avatar, user_id)
-                ).fetchone()
-
-                if vlastni_fotka:
-                    db.execute("""
-                        INSERT INTO profiles (user_id, avatar)
-                        VALUES (?, ?)
-                        ON CONFLICT(user_id)
-                        DO UPDATE SET avatar = excluded.avatar
-                    """, (user_id, avatar))
-                    db.commit()
-                else:
-                    chyba = "Můžeš vybrat jen vlastní fotku."
+    try:
+        if request.method == "POST":
+            if not over_csrf():
+                chyba = "Neplatný požadavek."
             else:
-                db.execute(
-                    "DELETE FROM profiles WHERE user_id = ?",
-                    (user_id,)
-                )
-                db.commit()
+                avatar = request.form.get("avatar", "")
 
-    aktualni = db.execute(
-        "SELECT avatar FROM profiles WHERE user_id = ?",
-        (user_id,)
-    ).fetchone()
+                if avatar:
+                    vlastni = supabase.table("posts").select(
+                        "id"
+                    ).eq("filename", avatar).eq(
+                        "user_id", user_id
+                    ).execute().data
 
-    avatar = aktualni[0] if aktualni else None
+                    if vlastni:
+                        supabase.table("profiles").upsert({
+                            "user_id": user_id,
+                            "avatar": avatar
+                        }).execute()
+                    else:
+                        chyba = "Můžeš vybrat jen vlastní fotku."
+                else:
+                    supabase.table("profiles").delete().eq(
+                        "user_id", user_id
+                    ).execute()
 
-    fotky = db.execute(
-        "SELECT filename FROM posts WHERE user_id = ? ORDER BY id DESC",
-        (user_id,)
-    ).fetchall()
+        aktualni = supabase.table("profiles").select(
+            "avatar"
+        ).eq("user_id", user_id).execute().data
 
-    db.close()
+        avatar = aktualni[0]["avatar"] if aktualni else None
 
-    if avatar and os.path.isfile(os.path.join(UPLOAD_FOLDER, avatar)):
-        avatar_html = f'<img class="avatar" src="/static/uploads/{escape(avatar)}">'
+        fotky = supabase.table("posts").select(
+            "filename"
+        ).eq("user_id", user_id).order(
+            "created_at", desc=True
+        ).execute().data
+
+    except Exception:
+        return "Nepodařilo se načíst profil.", 500
+
+    if avatar:
+        avatar_html = (
+            f'<img class="avatar" src="{escape(url_fotky(avatar))}">'
+        )
     else:
         avatar_html = "<p class='muted'>Zatím nemáš profilovku.</p>"
 
@@ -607,18 +636,21 @@ def profile():
     """
 
     if fotky:
-        for (nazev,) in fotky:
+        for fotka in fotky:
+            nazev = fotka["filename"]
+
             telo += f"""
             <label>
                 <input type="radio" name="avatar"
                        value="{escape(nazev)}"
                        style="display:inline;width:auto">
-                <img src="/static/uploads/{escape(nazev)}"
+                <img src="{escape(url_fotky(nazev))}"
                      style="width:100px;height:100px;object-fit:cover;
                             border-radius:12px;vertical-align:middle">
             </label>
             <br><br>
             """
+
         telo += '<button type="submit">Uložit profilovku</button>'
     else:
         telo += "<p>Nejdřív nahraj nějakou fotku.</p>"
@@ -634,9 +666,16 @@ def profile():
     return stranka(telo, "Můj profil")
 
 
+# -------------------------
+# SPRÁVCE
+# -------------------------
+
 @app.route("/admin/login", methods=["GET", "POST"])
 def admin_login():
     chyba = ""
+
+    if not ADMIN_PASSWORD:
+        return "Heslo správce není nastavené.", 503
 
     if request.method == "POST":
         if not over_csrf():
@@ -667,33 +706,41 @@ def delete_photo(post_id):
     if not session.get("admin") or not over_csrf():
         return "Nemáš oprávnění.", 403
 
-    db = databaze()
+    try:
+        post = supabase.table("posts").select(
+            "filename"
+        ).eq("id", post_id).execute().data
 
-    post = db.execute(
-        "SELECT filename FROM posts WHERE id = ?", (post_id,)
-    ).fetchone()
+        if post:
+            filename = post[0]["filename"]
 
-    if post:
-        filename = post[0]
+            supabase.table("likes").delete().eq(
+                "post_id", post_id
+            ).execute()
 
-        db.execute("DELETE FROM likes WHERE post_id = ?", (post_id,))
-        db.execute("DELETE FROM comments WHERE post_id = ?", (post_id,))
-        db.execute("DELETE FROM posts WHERE id = ?", (post_id,))
+            supabase.table("comments").delete().eq(
+                "post_id", post_id
+            ).execute()
 
-        db.execute(
-            "UPDATE profiles SET avatar = NULL WHERE avatar = ?",
-            (filename,)
-        )
+            supabase.table("posts").delete().eq(
+                "id", post_id
+            ).execute()
 
-        cesta = os.path.join(UPLOAD_FOLDER, filename)
-        if os.path.isfile(cesta):
-            os.remove(cesta)
+            supabase.table("profiles").update({
+                "avatar": None
+            }).eq("avatar", filename).execute()
 
-    db.commit()
-    db.close()
+            supabase.storage.from_(BUCKET).remove([filename])
+
+    except Exception:
+        return "Příspěvek se nepodařilo smazat.", 500
 
     return redirect("/")
 
 
+# -------------------------
+# SPUŠTĚNÍ
+# -------------------------
+
 if __name__ == "__main__":
-    app.run(host="127.0.0.1", port=5000, debug=False)
+    app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 5000)))
