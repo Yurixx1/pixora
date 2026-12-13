@@ -146,7 +146,89 @@ def safe_back(default="/"):
 
 
 # ---------------- SPOLECNY VZHLED ----------------
+def render_posts(posts, users, profiles, following):
+    user_map = {u["id"]: u["username"] for u in users}
+    output = ""
 
+    for post in posts:
+        pid, uid = post["id"], post["user_id"]
+        author = user_map.get(uid, "Neznámý uživatel")
+
+        likes = supabase.table("likes").select(
+            "id,user_id"
+        ).eq("post_id", pid).execute().data
+
+        comments = supabase.table("comments").select(
+            "user_id,content"
+        ).eq("post_id", pid).order("created_at").execute().data
+
+        liked = any(
+            x["user_id"] == session["user_id"] for x in likes
+        )
+
+        output += f"""
+        <article class="post" data-post-id="{pid}">
+            <div class="post-header">
+                <div class="author">
+                    <a href="/user/{uid}">{avatar(uid, profiles)}</a>
+                    <div class="author-info">
+                        <a class="author-name" href="/user/{uid}">{esc(author)}</a>
+                        <span class="muted" style="font-size:11px">Na Pixora</span>
+                    </div>
+                </div>
+                {follow_button(uid, following)}
+            </div>
+
+            <img class="post-image"
+            src="{esc(photo_url(post['filename']))}" alt="Příspěvek">
+
+            <div class="post-actions">
+                <form method="POST" action="/like/{pid}" class="ajax-like-form">
+                    {csrf()}
+                    <button class="like-btn" type="submit">
+                        <span class="like-heart">{"♥" if liked else "♡"}</span>
+                        <span class="like-count">{len(likes)}</span>
+                    </button>
+                </form>
+            </div>
+
+            <div style="margin-top:12px"><b>{esc(author)}</b></div>
+
+            <div class="comments-list">
+        """
+
+        for c in comments:
+            output += (
+                f'<div class="comment"><b>'
+                f'{esc(user_map.get(c["user_id"], "Uživatel"))}</b> '
+                f'{esc(c["content"])}</div>'
+            )
+
+        output += f"""
+            </div>
+
+            <form method="POST" action="/comment/{pid}"
+            class="comment-form ajax-comment-form">
+                {csrf()}
+                <input name="content" maxlength="300"
+                placeholder="Přidat komentář..." required>
+                <button>Odeslat</button>
+            </form>
+        """
+
+        if session.get("admin"):
+            output += f"""
+            <form method="POST" action="/delete/{pid}">
+                {csrf()}
+                <button style="background:#a33;margin-top:10px">
+                    Smazat příspěvek
+                </button>
+            </form>
+            """
+
+        output += "</article>"
+
+    return output
 def page(content, title="Pixora"):
     if logged():
         nav = """
