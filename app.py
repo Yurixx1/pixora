@@ -288,7 +288,47 @@ button,.button{{border:0;background:linear-gradient(135deg,var(--purple),var(--p
 <div class="layout"><aside class="sidebar left-sidebar"><div class="side-card"><div class="side-title">Menu</div>{nav}</div>
 <div class="side-card"><div class="side-title">O Pixora</div><p class="muted" style="font-size:13px">Místo pro tvoje fotky, přátele a příběhy.</p><b style="color:var(--purple)">pixora.</b></div></aside>
 <main class="main-content">{content}</main><aside class="sidebar right-sidebar"><div class="side-card"><div class="side-title">Pixora tip</div><b>Sdílej svoje momenty.</b><p class="muted" style="font-size:13px">Najdi nové lidi a sleduj jejich příspěvky.</p></div></aside></div>
-<nav class="mobile-nav">{mobile}</nav></body></html>"""
+<nav class="mobile-nav">{mobile}</nav>
+
+<script>
+document.querySelectorAll(".ajax-like-form").forEach(form => {{
+    form.addEventListener("submit", async function(event) {{
+        event.preventDefault();
+
+        const button = form.querySelector("button");
+        const heart = form.querySelector(".like-heart");
+        const count = form.querySelector(".like-count");
+
+        button.disabled = true;
+
+        try {{
+            const response = await fetch(form.action, {{
+                method: "POST",
+                body: new FormData(form),
+                headers: {{
+                    "X-Requested-With": "XMLHttpRequest"
+                }}
+            }});
+
+            const data = await response.json();
+
+            if (!response.ok) {{
+                throw new Error("Lajk se nepodařilo uložit.");
+            }}
+
+            heart.textContent = data.liked ? "♥" : "♡";
+            count.textContent = data.count;
+
+        }} catch (error) {{
+            alert(error.message);
+        }}
+
+        button.disabled = false;
+    }});
+}});
+</script>
+
+</body></html>"""
 
 
 # ---------------- PRISPEVKY ----------------
