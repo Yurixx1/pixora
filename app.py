@@ -377,6 +377,38 @@ document.querySelectorAll(".ajax-like-form").forEach(form => {{
         button.disabled = false;
     }});
 }});
+document.querySelectorAll(".ajax-follow-form").forEach(form => {{
+    form.addEventListener("submit", async function(event) {{
+        event.preventDefault();
+
+        const button = form.querySelector("button");
+        button.disabled = true;
+
+        try {{
+            const response = await fetch(form.action, {{
+                method: "POST",
+                body: new FormData(form),
+                headers: {{
+                    "X-Requested-With": "XMLHttpRequest"
+                }}
+            }});
+
+            const data = await response.json();
+
+            if (!response.ok) {{
+                throw new Error("Sledování se nepodařilo změnit.");
+            }}
+
+            button.textContent = data.following ? "Sleduješ" : "Sledovat";
+            button.classList.toggle("following", data.following);
+
+        }} catch (error) {{
+            alert(error.message);
+        }}
+
+        button.disabled = false;
+    }});
+}});
 </script>
 
 </body></html>"""
