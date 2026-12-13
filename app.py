@@ -125,14 +125,21 @@ def avatar(user_id, profiles):
 def follow_button(user_id, following):
     if user_id == session["user_id"]:
         return '<span class="you-label">TY</span>'
+
     if user_id in following:
         label, style = "Sleduješ", "following"
     else:
         label, style = "Sledovat", "follow"
+
     return f"""
-    <form method="POST" action="/follow/{user_id}" class="inline-form">
-      {csrf()}<button class="follow-btn {style}" type="submit">{label}</button>
-    </form>"""
+    <form method="POST" action="/follow/{user_id}"
+    class="inline-form ajax-follow-form">
+        {csrf()}
+        <button class="follow-btn {style}" type="submit">
+            {label}
+        </button>
+    </form>
+    """
 
 
 def safe_back(default="/"):
