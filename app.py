@@ -409,6 +409,83 @@ document.querySelectorAll(".ajax-follow-form").forEach(form => {{
         button.disabled = false;
     }});
 }});
+const chatForm = document.querySelector("#chat-form");
+
+if (chatForm) {{
+    const messages = document.querySelector("#chat-messages");
+    const input = chatForm.querySelector('input[name="content"]');
+    const button = chatForm.querySelector("button");
+    const chatUrl = chatForm.action;
+
+    let lastMessages = "";
+
+    function renderMessages(data) {{
+        const nearBottom =
+            messages.scrollHeight - messages.scrollTop - messages.clientHeight < 100;
+
+        const signature = JSON.stringify(data);
+
+        if (signature === lastMessages) return;
+        lastMessages = signature;
+
+        messages.replaceChildren();
+
+        data.forEach(message => {{
+            const bubble = document.createElement("div");
+            bubble.className = "message" +
+                (message.sender_id == {session["user_id"]} ? " mine" : "");
+            bubble.textContent = message.content;
+            messages.appendChild(bubble);
+        }});
+
+        if (nearBottom) {{
+            messages.scrollTop = messages.scrollHeight;
+        }}
+    }}
+
+    async function loadMessages() {{
+        try {{
+            const response = await fetch(chatUrl + "/messages");
+            if (!response.ok) return;
+
+            const data = await response.json();
+            renderMessages(data);
+        }} catch (error) {{
+            console.log("Zprávy se nepodařilo načíst.");
+        }}
+    }}
+
+    chatForm.addEventListener("submit", async function(event) {{
+        event.preventDefault();
+
+        if (!input.value.trim()) return;
+
+        button.disabled = true;
+
+        try {{
+            const response = await fetch(chatUrl, {{
+                method: "POST",
+                body: new FormData(chatForm),
+                headers: {{
+                    "X-Requested-With": "XMLHttpRequest"
+                }}
+            }});
+
+            if (!response.ok) throw new Error();
+
+            input.value = "";
+            await loadMessages();
+
+        }} catch (error) {{
+            alert("Zprávu se nepodařilo odeslat.");
+        }}
+
+        button.disabled = false;
+    }});
+
+    loadMessages();
+    setInterval(loadMessages, 2000);
+}}
 </script>
 
 </body></html>"""
