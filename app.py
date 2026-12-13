@@ -798,7 +798,38 @@ def admin_login():
             error = "Špatné heslo."
     content = f'<div class="card"><h1>Správce</h1><p class="error">{esc(error)}</p><form method="POST">{csrf()}<input type="password" name="heslo" placeholder="Heslo správce" required><button>Přihlásit</button></form></div>'
     return page(content, "Správce")
+def like_post(post_id):
+    if not logged() or not valid_csrf():
+        return "Nemáš oprávnění.", 403
 
+    try:
+        exists = supabase.table("likes").select("id").eq(
+            "post_id", post_id
+        ).eq("user_id", session["user_id"]).execute().data
+
+        if exists:
+            supabase.table("likes").delete().eq(
+                "post_id", post_id
+            ).eq("user_id", session["user_id"]).execute()
+            liked = False
+        else:
+            supabase.table("likes").insert({
+                "post_id": post_id,
+                "user_id": session["user_id"]
+            }).execute()
+            liked = True
+
+        count = len(supabase.table("likes").select("id").eq(
+            "post_id", post_id
+        ).execute().data)
+
+        if request.headers.get("X-Requested-With") == "XMLHttpRequest":
+            return jsonify({"liked": liked, "count": count})
+
+    except Exception:
+        return "Lajk se nepodařilo uložit.", 500
+
+    return safe_back("/")
 
 @app.route("/delete/<int:post_id>", methods=["POST"])
 def delete_photo(post_id):
