@@ -954,6 +954,37 @@ def like_post(post_id):
     return safe_back("/")
 
 @app.route("/delete/<int:post_id>", methods=["POST"])
+def add_comment(post_id):
+    if not logged() or not valid_csrf():
+        return "Nemáš oprávnění.", 403
+
+    txt = request.form.get("content", "").strip()
+
+    if not txt or len(txt) > 300:
+        return "Komentář musí mít 1 až 300 znaků.", 400
+
+    try:
+        if not supabase.table("posts").select("id").eq(
+            "id", post_id
+        ).execute().data:
+            return "Příspěvek neexistuje.", 404
+
+        supabase.table("comments").insert({
+            "post_id": post_id,
+            "user_id": session["user_id"],
+            "content": txt
+        }).execute()
+
+        if request.headers.get("X-Requested-With") == "XMLHttpRequest":
+            return jsonify({
+                "username": session["username"],
+                "content": txt
+            })
+
+    except Exception:
+        return "Komentář se nepodařilo uložit.", 500
+
+    return safe_back("/")
 def delete_photo(post_id):
     if not session.get("admin") or not valid_csrf():
         return "Nemáš oprávnění.", 403
