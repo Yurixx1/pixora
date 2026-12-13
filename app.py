@@ -782,29 +782,82 @@ def chats():
 def chat(user_id):
     if not logged():
         return redirect("/login")
+
     my_id = session["user_id"]
+
     if user_id == my_id:
         return "Nemůžeš chatovat sám se sebou.", 400
+
     try:
-        rows = supabase.table("users").select("id,username").eq("id", user_id).execute().data
+        rows = supabase.table("users").select(
+            "id,username"
+        ).eq("id", user_id).execute().data
+
         if not rows:
             return "Uživatel neexistuje.", 404
+
         name = rows[0]["username"]
+
         if request.method == "POST":
             if not valid_csrf():
                 return "Neplatný požadavek.", 400
+
             txt = request.form.get("content", "").strip()
+
             if not txt or len(txt) > 1000:
                 return "Zpráva musí mít 1 až 1000 znaků.", 400
-            supabase.table("messages").insert({"sender_id": my_id, "receiver_id": user_id, "content": txt}).execute()
+
+            supabase.table("messages").insert({
+                "sender_id": my_id,
+                "receiver_id": user_id,
+                "content": txt
+            }).execute()
+
+            if request.headers.get("X-Requested-With") == "XMLHttpRequest":
+                return jsonify({"success": True})
+
             return redirect(f"/chat/{user_id}")
-        msgs = supabase.table("messages").select("sender_id,receiver_id,content,created_at").or_(f"and(sender_id.eq.{my_id},receiver_id.eq.{user_id}),and(sender_id.eq.{user_id},receiver_id.eq.{my_id})").order("created_at").execute().data
+
+        msgs = supabase.table("messages").select(
+            "sender_id,receiver_id,content,created_at"
+        ).or_(
+            f"and(sender_id.eq.{my_id},receiver_id.eq.{user_id}),"
+            f"and(sender_id.eq.{user_id},receiver_id.eq.{my_id})"
+        ).order("created_at").execute().data
+
     except Exception:
         return "Chat se nepodařilo načíst.", 500
-    content = f'<div class="card"><h1>{esc(name)}</h1><a class="muted" href="/user/{user_id}">Zobrazit profil</a><div style="margin-top:20px">'
+
+    content = f"""
+    <div class="card">
+        <h1>{esc(name)}</h1>
+        <a class="muted" href="/user/{user_id}">Zobrazit profil</a>
+
+        <div id="chat-messages" style="margin-top:20px">
+    """
+
     for m in msgs:
-        content += f'<div class="message {"mine" if m["sender_id"] == my_id else ""}">{esc(m["content"])}</div>'
-    content += f'</div><form method="POST" style="display:flex;gap:8px;align-items:center">{csrf()}<input name="content" maxlength="1000" placeholder="Napiš zprávu..." required><button>Odeslat</button></form></div>'
+        mine = "mine" if m["sender_id"] == my_id else ""
+
+        content += f"""
+        <div class="message {mine}">
+            {esc(m["content"])}
+        </div>
+        """
+
+    content += f"""
+        </div>
+
+        <form method="POST" action="/chat/{user_id}"
+        id="chat-form" style="display:flex;gap:8px;align-items:center">
+            {csrf()}
+            <input name="content" maxlength="1000"
+            placeholder="Napiš zprávu..." required>
+            <button type="submit">Odeslat</button>
+        </form>
+    </div>
+    """
+
     return page(content, "Chat")
 
 
