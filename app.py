@@ -15,6 +15,12 @@ import uuid
 # =====================================================
 
 app = Flask(__name__)
+APP_VERSION = "1.0.0"
+
+
+@app.route("/api/version")
+def api_version():
+    return {"version": APP_VERSION}
 app.secret_key = os.environ.get("FLASK_SECRET_KEY", secrets.token_hex(32))
 app.config["MAX_CONTENT_LENGTH"] = 100 * 1024 * 1024
 
