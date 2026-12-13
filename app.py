@@ -1,8 +1,5 @@
 
-from flask import (
-    Flask, request, redirect, session,
-    jsonify, url_for
-)
+from flask import Flask, request, redirect, session, jsonify
 from werkzeug.security import generate_password_hash, check_password_hash
 from werkzeug.utils import secure_filename
 from supabase import create_client
@@ -13,9 +10,9 @@ import os
 import secrets
 import uuid
 
-# ==========================================
-# PIXORA 2.0
-# ==========================================
+# =====================================================
+# PIXORA 3.0
+# =====================================================
 
 app = Flask(__name__)
 app.secret_key = os.environ.get("FLASK_SECRET_KEY", secrets.token_hex(32))
@@ -34,15 +31,18 @@ ALLOWED_IMAGES = {"jpg", "jpeg", "png", "gif", "webp"}
 ALLOWED_VIDEOS = {"mp4", "webm", "mov"}
 ALLOWED_AUDIO = {"mp3", "m4a", "ogg", "wav"}
 
-# ==========================================
+
+# =====================================================
 # ZÁKLADNÍ FUNKCE
-# ==========================================
+# =====================================================
 
 def esc(value):
     return escape(str(value or ""))
 
+
 def logged():
     return "user_id" in session
+
 
 def login_required(func):
     @wraps(func)
@@ -52,28 +52,27 @@ def login_required(func):
         return func(*args, **kwargs)
     return wrapper
 
+
 def csrf_token():
     if "csrf_token" not in session:
         session["csrf_token"] = secrets.token_urlsafe(32)
     return session["csrf_token"]
 
+
 def check_csrf():
     token = request.form.get("csrf_token") or request.headers.get("X-CSRF-Token")
     return bool(token and secrets.compare_digest(token, csrf_token()))
 
+
 def csrf_input():
     return f'<input type="hidden" name="csrf_token" value="{esc(csrf_token())}">'
 
-def safe_back(default="/"):
-    target = request.form.get("next", default)
-    if not target.startswith("/") or target.startswith("//"):
-        return default
-    return target
 
 def file_extension(filename):
     if "." not in filename:
         return ""
     return filename.rsplit(".", 1)[1].lower()
+
 
 def upload_file(file, bucket, allowed):
     if not file or not file.filename:
@@ -97,468 +96,370 @@ def upload_file(file, bucket, allowed):
 
     return supabase.storage.from_(bucket).get_public_url(filename)
 
+
 def get_users():
     return supabase.table("users").select("id,username").execute().data or []
 
-def get_profiles():
-    rows = supabase.table("profiles").select("*").execute().data or []
-    return {row["user_id"]: row for row in rows}
-
-def get_following(user_id):
-    rows = supabase.table("follows").select("followed_id").eq(
-        "follower_id", user_id
-    ).execute().data or []
-    return {row["followed_id"] for row in rows}
 
 def get_username(user_id):
     rows = supabase.table("users").select("username").eq(
         "id", user_id
     ).limit(1).execute().data or []
+
     return rows[0]["username"] if rows else "Neznámý uživatel"
+
 
 def get_avatar(user_id):
     rows = supabase.table("profiles").select("avatar").eq(
         "user_id", user_id
     ).limit(1).execute().data or []
+
     return rows[0].get("avatar") if rows else None
 
-# ==========================================
-# PIXORA DESIGN SYSTEM
-# ==========================================
+
+def get_following(user_id):
+    rows = supabase.table("follows").select("followed_id").eq(
+        "follower_id", user_id
+    ).execute().data or []
+
+    return {row["followed_id"] for row in rows}
+
+
+def create_notification(user_id, sender_id, notification_type, content, post_id=None):
+    """Vytvoří upozornění. Nikdy neupozorňuje uživatele na jeho vlastní akci."""
+    if not user_id or not sender_id or user_id == sender_id:
+        return
+
+    try:
+        supabase.table("notifications").insert({
+            "user_id": user_id,
+            "sender_id": sender_id,
+            "type": notification_type,
+            "content": content,
+            "post_id": post_id
+        }).execute()
+    except Exception as error:
+        print("Notification error:", error)
+
+
+def get_unread_notifications(user_id):
+    try:
+        rows = supabase.table("notifications").select("id").eq(
+            "user_id", user_id
+        ).eq("is_read", False).execute().data or []
+
+        return len(rows)
+    except Exception:
+        return 0
+
+
+def safe_back(default="/"):
+    target = request.form.get("next", default)
+
+    if not target.startswith("/") or target.startswith("//"):
+        return default
+
+    return target
+
+
+# =====================================================
+# DESIGN
+# =====================================================
 
 CSS = """
 @import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&family=Outfit:wght@400;500;600;700;800&display=swap');
 
 :root {
-    --bg: #090812;
-    --panel: #12101f;
-    --panel2: #191629;
-    --border: rgba(255,255,255,.075);
-    --text: #f7f4ff;
-    --muted: #918ca5;
-    --purple: #9560ff;
-    --pink: #e05cff;
-    --gradient: linear-gradient(120deg,#7654ff,#c14fff,#f06bdc);
-    --radius: 20px;
+    --bg:#090812;
+    --panel:#12101f;
+    --panel2:#191629;
+    --border:rgba(255,255,255,.075);
+    --text:#f7f4ff;
+    --muted:#918ca5;
+    --purple:#9560ff;
+    --pink:#e05cff;
+    --gradient:linear-gradient(120deg,#7654ff,#c14fff,#f06bdc);
+    --radius:20px;
 }
 
-* {
-    box-sizing: border-box;
-    margin: 0;
-    padding: 0;
-}
+* {box-sizing:border-box;margin:0;padding:0}
 
 body {
-    background:
-        radial-gradient(ellipse at 50% -20%,rgba(119,65,255,.16),transparent 55%),
-        var(--bg);
-    color: var(--text);
-    font-family: 'DM Sans',sans-serif;
-    min-height: 100vh;
+    background:radial-gradient(ellipse at 50% -20%,rgba(119,65,255,.16),transparent 55%),var(--bg);
+    color:var(--text);
+    font-family:'DM Sans',sans-serif;
+    min-height:100vh;
 }
 
-a {
-    color: inherit;
-    text-decoration: none;
-}
-
-button,input,textarea {
-    font: inherit;
-}
-
-button {
-    cursor: pointer;
-}
+a {color:inherit;text-decoration:none}
+button,input,textarea,select {font:inherit}
+button {cursor:pointer}
 
 .topbar {
-    height: 75px;
-    position: sticky;
-    top: 0;
-    z-index: 100;
-    background: rgba(9,8,18,.82);
-    backdrop-filter: blur(20px);
-    border-bottom: 1px solid var(--border);
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 0 5%;
+    height:75px;
+    position:sticky;
+    top:0;
+    z-index:100;
+    background:rgba(9,8,18,.88);
+    backdrop-filter:blur(20px);
+    border-bottom:1px solid var(--border);
+    display:flex;
+    align-items:center;
+    justify-content:space-between;
+    padding:0 5%;
 }
 
 .logo {
-    font-family: 'Outfit',sans-serif;
-    font-size: 30px;
-    font-weight: 800;
-    letter-spacing: -1.5px;
-    background: var(--gradient);
-    -webkit-background-clip: text;
-    color: transparent;
+    font-family:'Outfit',sans-serif;
+    font-size:30px;
+    font-weight:800;
+    letter-spacing:-1.5px;
+    background:var(--gradient);
+    -webkit-background-clip:text;
+    color:transparent;
 }
 
-.nav-links {
-    display: flex;
-    align-items: center;
-    gap: 30px;
-}
-
-.nav-links a {
-    color: var(--muted);
-    font-weight: 600;
-    transition: .2s;
-}
-
-.nav-links a:hover {
-    color: white;
-}
+.nav-links {display:flex;align-items:center;gap:25px}
+.nav-links a {color:var(--muted);font-weight:600}
+.nav-links a:hover {color:white}
 
 .avatar {
-    width: 40px;
-    height: 40px;
-    border-radius: 50%;
-    object-fit: cover;
-    background: var(--gradient);
-    border: 2px solid rgba(181,115,255,.6);
+    width:40px;
+    height:40px;
+    border-radius:50%;
+    object-fit:cover;
+    background:var(--gradient);
+    border:2px solid rgba(181,115,255,.6);
 }
 
 .layout {
-    max-width: 1250px;
-    margin: 35px auto;
-    padding: 0 22px;
-    display: grid;
-    grid-template-columns: 230px minmax(0,600px) 260px;
-    gap: 25px;
+    max-width:1250px;
+    margin:35px auto;
+    padding:0 22px;
+    display:grid;
+    grid-template-columns:230px minmax(0,600px) 260px;
+    gap:25px;
 }
 
-.sidebar,.card,.post-card,.profile-card,.chat-card {
-    background: rgba(20,18,34,.88);
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
+.sidebar,.card,.post-card,.profile-card {
+    background:rgba(20,18,34,.88);
+    border:1px solid var(--border);
+    border-radius:var(--radius);
 }
 
 .sidebar {
-    padding: 20px;
-    height: fit-content;
-    position: sticky;
-    top: 100px;
+    padding:20px;
+    height:fit-content;
+    position:sticky;
+    top:100px;
 }
 
 .sidebar a {
-    display: flex;
-    padding: 13px;
-    margin: 5px 0;
-    border-radius: 12px;
-    color: var(--muted);
-    transition: .2s;
-    font-weight: 600;
+    display:flex;
+    padding:13px;
+    margin:5px 0;
+    border-radius:12px;
+    color:var(--muted);
+    font-weight:600;
 }
 
 .sidebar a:hover,.sidebar a.active {
-    background: rgba(146,93,255,.15);
-    color: white;
+    background:rgba(146,93,255,.15);
+    color:white;
 }
 
-.card {
-    padding: 22px;
-    margin-bottom: 20px;
-}
-
+.card {padding:22px;margin-bottom:20px}
 .section-title {
-    font-family: 'Outfit',sans-serif;
-    font-size: 24px;
-    font-weight: 700;
-    margin-bottom: 18px;
+    font-family:'Outfit',sans-serif;
+    font-size:24px;
+    font-weight:700;
+    margin-bottom:18px;
 }
-
-.muted {
-    color: var(--muted);
-}
+.muted {color:var(--muted)}
 
 .btn {
-    border: 0;
-    border-radius: 12px;
-    padding: 11px 18px;
-    color: white;
-    background: var(--gradient);
-    font-weight: 700;
-    transition: .2s;
+    border:0;
+    border-radius:12px;
+    padding:11px 18px;
+    color:white;
+    background:var(--gradient);
+    font-weight:700;
+    transition:.2s;
 }
-
-.btn:hover {
-    transform: translateY(-2px);
-    filter: brightness(1.12);
-}
-
+.btn:hover {transform:translateY(-2px);filter:brightness(1.12)}
 .btn-secondary {
-    background: var(--panel2);
-    border: 1px solid var(--border);
+    background:var(--panel2);
+    border:1px solid var(--border);
 }
 
 .input {
-    width: 100%;
-    padding: 14px 16px;
-    border-radius: 13px;
-    background: #0c0b16;
-    border: 1px solid var(--border);
-    color: white;
-    outline: none;
-    margin: 8px 0 15px;
+    width:100%;
+    padding:14px 16px;
+    border-radius:13px;
+    background:#0c0b16;
+    border:1px solid var(--border);
+    color:white;
+    outline:none;
+    margin:8px 0 15px;
 }
+.input:focus {border-color:var(--purple)}
 
-.input:focus {
-    border-color: var(--purple);
-    box-shadow: 0 0 0 3px rgba(149,96,255,.12);
-}
-
-.post-card {
-    overflow: hidden;
-    margin-bottom: 22px;
-    transition: .25s;
-}
-
-.post-card:hover {
-    border-color: rgba(149,96,255,.3);
-    transform: translateY(-2px);
-}
-
+.post-card {overflow:hidden;margin-bottom:22px;transition:.2s}
+.post-card:hover {border-color:rgba(149,96,255,.3)}
 .post-header {
-    padding: 17px;
-    display: flex;
-    align-items: center;
-    gap: 12px;
+    padding:17px;
+    display:flex;
+    align-items:center;
+    gap:12px;
 }
-
 .post-image {
-    width: 100%;
-    max-height: 650px;
-    object-fit: contain;
-    background: #05040a;
-    display: block;
+    width:100%;
+    max-height:650px;
+    object-fit:contain;
+    background:#05040a;
+    display:block;
 }
-
-.post-actions {
-    display: flex;
-    align-items: center;
-    gap: 18px;
-    padding: 16px;
-}
-
+.post-actions {display:flex;gap:18px;padding:16px}
 .action {
-    color: var(--muted);
-    border: 0;
-    background: transparent;
-    font-size: 15px;
-    font-weight: 700;
+    color:var(--muted);
+    border:0;
+    background:transparent;
+    font-size:15px;
+    font-weight:700;
 }
+.action:hover {color:var(--pink)}
+.comments {padding:0 16px 16px}
+.comment {padding:5px 0;color:#d7d1e5}
 
-.action:hover {
-    color: var(--pink);
-}
-
-.comments {
-    padding: 0 16px 16px;
-}
-
-.comment {
-    padding: 5px 0;
-    color: #d7d1e5;
-}
-
-.stories {
-    display: flex;
-    gap: 16px;
-    overflow-x: auto;
-    padding: 10px 0;
-}
-
-.story {
-    flex-shrink: 0;
-    text-align: center;
-    width: 70px;
-}
-
+.stories {display:flex;gap:16px;overflow-x:auto;padding:10px 0}
+.story {flex-shrink:0;text-align:center;width:70px}
 .story-ring {
-    width: 65px;
-    height: 65px;
-    padding: 3px;
-    border-radius: 50%;
-    background: var(--gradient);
-    margin: auto auto 7px;
+    width:65px;height:65px;padding:3px;
+    border-radius:50%;background:var(--gradient);
+    margin:auto auto 7px;
 }
-
 .story-ring img {
-    width: 100%;
-    height: 100%;
-    border-radius: 50%;
-    border: 3px solid var(--bg);
-    object-fit: cover;
+    width:100%;height:100%;border-radius:50%;
+    border:3px solid var(--bg);object-fit:cover;
 }
-
-.story span {
-    font-size: 11px;
-    color: var(--muted);
-}
+.story span {font-size:11px;color:var(--muted)}
 
 .profile-cover {
-    height: 180px;
-    border-radius: 20px 20px 0 0;
-    background: var(--gradient);
-    opacity: .9;
+    height:180px;
+    border-radius:20px 20px 0 0;
+    background:var(--gradient);
 }
-
-.profile-info {
-    padding: 0 25px 25px;
-    margin-top: -45px;
-    position: relative;
-}
-
-.profile-info .avatar {
-    width: 100px;
-    height: 100px;
-    border: 5px solid var(--panel);
-}
-
-.profile-stats {
-    display: flex;
-    gap: 28px;
-    margin-top: 20px;
-}
-
-.profile-stats strong {
-    display: block;
-    font-size: 20px;
-}
-
-.profile-stats span {
-    color: var(--muted);
-    font-size: 12px;
-}
+.profile-info {padding:0 25px 25px;margin-top:-45px;position:relative}
+.profile-info .avatar {width:100px;height:100px;border:5px solid var(--panel)}
+.profile-stats {display:flex;gap:28px;margin-top:20px}
+.profile-stats strong {display:block;font-size:20px}
+.profile-stats span {color:var(--muted);font-size:12px}
 
 .reel-video {
-    width: 100%;
-    max-height: 700px;
-    border-radius: 18px;
-    background: black;
+    width:100%;
+    max-height:700px;
+    border-radius:18px;
+    background:black;
 }
 
 .chat-bubble {
-    padding: 12px 16px;
-    border-radius: 18px;
-    margin: 8px 0;
-    max-width: 75%;
-    background: var(--panel2);
+    padding:12px 16px;
+    border-radius:18px;
+    margin:8px 0;
+    max-width:75%;
+    background:var(--panel2);
+    overflow-wrap:anywhere;
 }
+.chat-mine {background:var(--gradient);margin-left:auto}
 
-.chat-mine {
-    background: var(--gradient);
-    margin-left: auto;
+.notification {
+    display:flex;
+    gap:13px;
+    align-items:center;
 }
+.notification.unread {
+    border-color:rgba(149,96,255,.5);
+    background:rgba(100,65,170,.15);
+}
+.notification-dot {
+    width:10px;height:10px;border-radius:50%;
+    background:#b67aff;flex-shrink:0;
+}
+.notification-dot.read {background:transparent}
 
-.mobile-nav {
-    display: none;
-}
-
-.empty {
-    text-align: center;
-    padding: 45px 20px;
-    color: var(--muted);
-}
+.mobile-nav {display:none}
+.empty {text-align:center;padding:45px 20px;color:var(--muted)}
 
 @media(max-width:1000px) {
-    .layout {
-        grid-template-columns: 190px minmax(0,1fr);
-    }
-    .right-sidebar {
-        display: none;
-    }
+    .layout {grid-template-columns:190px minmax(0,1fr)}
+    .right-sidebar {display:none}
 }
-
 @media(max-width:700px) {
-    .topbar {
-        height: 62px;
-        padding: 0 16px;
-    }
-    .logo {
-        font-size: 25px;
-    }
-    .nav-links {
-        gap: 12px;
-        font-size: 12px;
-    }
-    .layout {
-        display: block;
-        margin: 15px auto 90px;
-        padding: 0 10px;
-    }
-    .left-sidebar {
-        display: none;
-    }
+    .topbar {height:62px;padding:0 16px}
+    .logo {font-size:25px}
+    .nav-links {gap:12px;font-size:12px}
+    .layout {display:block;margin:15px auto 90px;padding:0 10px}
+    .left-sidebar {display:none}
     .mobile-nav {
-        display: flex;
-        position: fixed;
-        bottom: 0;
-        left: 0;
-        right: 0;
-        z-index: 200;
-        background: rgba(13,11,24,.95);
-        backdrop-filter: blur(20px);
-        border-top: 1px solid var(--border);
-        justify-content: space-around;
-        padding: 14px 5px;
+        display:flex;position:fixed;bottom:0;left:0;right:0;
+        z-index:200;background:rgba(13,11,24,.96);
+        backdrop-filter:blur(20px);border-top:1px solid var(--border);
+        justify-content:space-around;padding:14px 5px;
     }
-    .mobile-nav a {
-        color: var(--muted);
-        font-size: 12px;
-        font-weight: 700;
-    }
-    .card {
-        padding: 16px;
-    }
+    .mobile-nav a {color:var(--muted);font-size:12px;font-weight:700}
+    .card {padding:16px}
 }
 """
 
-# ==========================================
+
+# =====================================================
 # SPOLEČNÁ STRÁNKA
-# ==========================================
+# =====================================================
 
 def page(content, title="Pixora", active="home"):
-    username = session.get("username", "")
     user_id = session.get("user_id")
     avatar_url = get_avatar(user_id) if user_id else None
+    unread = get_unread_notifications(user_id) if user_id else 0
 
     avatar_html = (
         f'<img class="avatar" src="{esc(avatar_url)}">'
-        if avatar_url else
-        '<div class="avatar"></div>'
+        if avatar_url else '<div class="avatar"></div>'
     )
 
     if logged():
+        notification_label = f"Upozornění ({unread})" if unread else "Upozornění"
+
         nav = f"""
         <a href="/">Domů</a>
         <a href="/explore">Objevovat</a>
         <a href="/reels">Reels</a>
         <a href="/messages">Zprávy</a>
-        <a href="/notifications">Upozornění</a>
+        <a href="/notifications">{notification_label}</a>
         <a href="/profile/{user_id}">{avatar_html}</a>
         """
+
         side = f"""
         <a href="/">⌂ &nbsp; Domů</a>
         <a href="/explore">⌕ &nbsp; Objevovat</a>
         <a href="/reels">▷ &nbsp; Reels</a>
         <a href="/messages">✉ &nbsp; Zprávy</a>
-        <a href="/notifications">♧ &nbsp; Upozornění</a>
+        <a href="/notifications">♧ &nbsp; {notification_label}</a>
+        <a href="/music">♫ &nbsp; Hudba</a>
         <a href="/profile/{user_id}">◉ &nbsp; Můj profil</a>
         <a href="/logout">↪ &nbsp; Odhlásit se</a>
         """
-        mobile = """
+
+        mobile = f"""
         <a href="/">⌂<br>Domů</a>
         <a href="/explore">⌕<br>Hledat</a>
         <a href="/reels">▷<br>Reels</a>
         <a href="/messages">✉<br>Chat</a>
-        <a href="/profile/""" + str(user_id) + """">◉<br>Profil</a>
+        <a href="/notifications">♧<br>Novinky</a>
         """
     else:
         nav = '<a href="/login">Přihlásit se</a><a href="/register">Registrace</a>'
-        side = '<a href="/login">Přihlášení</a><a href="/register">Vytvořit účet</a>'
-        mobile = '<a href="/login">Přihlásit se</a><a href="/register">Registrace</a>'
+        side = nav
+        mobile = nav
 
     return f"""
     <!DOCTYPE html>
@@ -591,9 +492,9 @@ def page(content, title="Pixora", active="home"):
                     Objevuj nové lidi.<br>
                     Buď součástí komunity.
                 </p>
-                <div style="height:15px"></div>
+                <br>
                 <div class="muted" style="font-size:12px">
-                    PIXORA 2.0<br>Made for everyone.
+                    PIXORA 3.0<br>Made for everyone.
                 </div>
             </aside>
         </div>
@@ -605,13 +506,16 @@ def page(content, title="Pixora", active="home"):
             form.addEventListener('submit', async event => {{
                 event.preventDefault();
                 const data = new FormData(form);
+
                 try {{
                     const response = await fetch(form.action, {{
-                        method: 'POST',
-                        body: data,
-                        headers: {{'X-Requested-With': 'XMLHttpRequest'}}
+                        method:'POST',
+                        body:data,
+                        headers:{{'X-Requested-With':'XMLHttpRequest'}}
                     }});
+
                     const result = await response.json();
+
                     if (result.success) {{
                         location.reload();
                     }} else {{
@@ -627,9 +531,10 @@ def page(content, title="Pixora", active="home"):
     </html>
     """
 
-# ==========================================
+
+# =====================================================
 # REGISTRACE
-# ==========================================
+# =====================================================
 
 @app.route("/register", methods=["GET", "POST"])
 def register():
@@ -655,7 +560,7 @@ def register():
                 try:
                     existing = supabase.table("users").select("id").eq(
                         "username", username
-                    ).execute().data
+                    ).execute().data or []
 
                     if existing:
                         error = "Toto uživatelské jméno už existuje."
@@ -678,7 +583,9 @@ def register():
                         csrf_token()
 
                         return redirect("/")
-                except Exception:
+
+                except Exception as error_detail:
+                    print("Registration error:", error_detail)
                     error = "Registrace se nepovedla. Zkus to znovu."
 
     content = f"""
@@ -700,7 +607,6 @@ def register():
                    placeholder="Minimálně 8 znaků" required>
 
             <p style="color:#ff7373;margin-bottom:15px">{esc(error)}</p>
-
             <button class="btn" style="width:100%">Vytvořit účet</button>
         </form>
 
@@ -712,9 +618,9 @@ def register():
     return page(content, "Registrace")
 
 
-# ==========================================
+# =====================================================
 # PŘIHLÁŠENÍ
-# ==========================================
+# =====================================================
 
 @app.route("/login", methods=["GET", "POST"])
 def login():
@@ -733,11 +639,9 @@ def login():
             try:
                 result = supabase.table("users").select("*").eq(
                     "username", username
-                ).limit(1).execute().data
+                ).limit(1).execute().data or []
 
-                if result and check_password_hash(
-                    result[0]["password"], password
-                ):
+                if result and check_password_hash(result[0]["password"], password):
                     user = result[0]
                     session.clear()
                     session["user_id"] = user["id"]
@@ -746,7 +650,9 @@ def login():
                     return redirect("/")
                 else:
                     error = "Nesprávné jméno nebo heslo."
-            except Exception:
+
+            except Exception as error_detail:
+                print("Login error:", error_detail)
                 error = "Přihlášení se nepovedlo."
 
     content = f"""
@@ -766,7 +672,6 @@ def login():
             <input class="input" type="password" name="password" required>
 
             <p style="color:#ff7373;margin-bottom:15px">{esc(error)}</p>
-
             <button class="btn" style="width:100%">Přihlásit se</button>
         </form>
 
@@ -778,10 +683,6 @@ def login():
     return page(content, "Přihlášení")
 
 
-# ==========================================
-# ODHLÁŠENÍ
-# ==========================================
-
 @app.route("/logout")
 @login_required
 def logout():
@@ -789,9 +690,9 @@ def logout():
     return redirect("/login")
 
 
-# ==========================================
-# SLEDOVÁNÍ UŽIVATELŮ
-# ==========================================
+# =====================================================
+# SLEDOVÁNÍ
+# =====================================================
 
 def follow_button(user_id):
     my_id = session.get("user_id")
@@ -799,18 +700,14 @@ def follow_button(user_id):
     if not my_id or my_id == user_id:
         return ""
 
-    following = get_following(my_id)
-    is_following = user_id in following
-
+    is_following = user_id in get_following(my_id)
     label = "Sleduješ" if is_following else "Sledovat"
     button_class = "btn btn-secondary" if is_following else "btn"
 
     return f"""
     <form method="POST" action="/follow/{user_id}" data-ajax>
         {csrf_input()}
-        <button class="{button_class}" type="submit">
-            {label}
-        </button>
+        <button class="{button_class}" type="submit">{label}</button>
     </form>
     """
 
@@ -829,14 +726,14 @@ def follow(user_id):
     try:
         target = supabase.table("users").select("id").eq(
             "id", user_id
-        ).limit(1).execute().data
+        ).limit(1).execute().data or []
 
         if not target:
             return jsonify({"success": False, "error": "Uživatel neexistuje."}), 404
 
         existing = supabase.table("follows").select("id").eq(
             "follower_id", my_id
-        ).eq("followed_id", user_id).execute().data
+        ).eq("followed_id", user_id).execute().data or []
 
         if existing:
             supabase.table("follows").delete().eq(
@@ -848,45 +745,38 @@ def follow(user_id):
                 "follower_id": my_id,
                 "followed_id": user_id
             }).execute()
+
             following = True
+            create_notification(
+                user_id,
+                my_id,
+                "follow",
+                f"{get_username(my_id)} tě začal/a sledovat."
+            )
 
-            # Upozornění přidáme v další části.
+        return jsonify({"success": True, "following": following})
 
-        if request.headers.get("X-Requested-With") == "XMLHttpRequest":
-            return jsonify({
-                "success": True,
-                "following": following
-            })
-
-        return redirect(safe_back("/"))
-
-    except Exception:
-        return jsonify({
-            "success": False,
-            "error": "Sledování se nepovedlo."
-        }), 500
+    except Exception as error:
+        print("Follow error:", error)
+        return jsonify({"success": False, "error": "Sledování se nepovedlo."}), 500
 
 
-# ==========================================
-# PROFIL UŽIVATELE
-# ==========================================
+# =====================================================
+# PROFIL
+# =====================================================
 
 @app.route("/profile/<int:user_id>")
 @login_required
 def profile(user_id):
     try:
-        users = supabase.table("users").select("*").eq(
+        users = supabase.table("users").select("id,username").eq(
             "id", user_id
-        ).limit(1).execute().data
+        ).limit(1).execute().data or []
 
         if not users:
-            return page(
-                '<div class="card empty">Tento profil neexistuje.</div>',
-                "Profil"
-            )
+            return page('<div class="card empty">Tento profil neexistuje.</div>', "Profil")
 
         user = users[0]
-
         avatar = get_avatar(user_id)
 
         posts = supabase.table("posts").select("*").eq(
@@ -903,24 +793,19 @@ def profile(user_id):
 
         avatar_html = (
             f'<img class="avatar" src="{esc(avatar)}">'
-            if avatar else
-            '<div class="avatar"></div>'
+            if avatar else '<div class="avatar"></div>'
         )
 
         own_profile = session["user_id"] == user_id
-
-        controls = ""
 
         if own_profile:
             controls = f"""
             <form method="POST" action="/avatar" enctype="multipart/form-data">
                 {csrf_input()}
                 <label class="muted">Změnit profilovou fotku</label>
-                <input class="input" type="file" name="avatar"
-                       accept="image/*" required>
+                <input class="input" type="file" name="avatar" accept="image/*" required>
                 <button class="btn">Nahrát fotku</button>
             </form>
-
             <form method="POST" action="/avatar/remove" style="margin-top:10px">
                 {csrf_input()}
                 <button class="btn btn-secondary">Odebrat fotku</button>
@@ -936,52 +821,30 @@ def profile(user_id):
         content = f"""
         <div class="profile-card" style="overflow:hidden">
             <div class="profile-cover"></div>
-
             <div class="profile-info">
                 {avatar_html}
-
                 <div style="margin-top:12px">
-                    <h1 class="section-title" style="margin-bottom:3px">
-                        {esc(user["username"])}
-                    </h1>
+                    <h1 class="section-title" style="margin-bottom:3px">{esc(user["username"])}</h1>
                     <p class="muted">@{esc(user["username"])}</p>
                 </div>
-
                 <div class="profile-stats">
-                    <div>
-                        <strong>{len(posts)}</strong>
-                        <span>Příspěvky</span>
-                    </div>
-                    <div>
-                        <strong>{len(followers)}</strong>
-                        <span>Sledující</span>
-                    </div>
-                    <div>
-                        <strong>{len(following)}</strong>
-                        <span>Sleduje</span>
-                    </div>
+                    <div><strong>{len(posts)}</strong><span>Příspěvky</span></div>
+                    <div><strong>{len(followers)}</strong><span>Sledující</span></div>
+                    <div><strong>{len(following)}</strong><span>Sleduje</span></div>
                 </div>
-
                 <div style="margin-top:20px">{controls}</div>
             </div>
         </div>
-
         <h2 class="section-title" style="margin-top:25px">Příspěvky</h2>
         {post_html}
         """
 
         return page(content, user["username"], "profile")
 
-    except Exception:
-        return page(
-            '<div class="card empty">Profil se nepodařilo načíst.</div>',
-            "Profil"
-        )
+    except Exception as error:
+        print("Profile error:", error)
+        return page('<div class="card empty">Profil se nepodařilo načíst.</div>', "Profil")
 
-
-# ==========================================
-# PROFILOVÁ FOTKA
-# ==========================================
 
 @app.route("/avatar", methods=["POST"])
 @login_required
@@ -989,8 +852,9 @@ def upload_avatar():
     if not check_csrf():
         return redirect("/")
 
-    file = request.files.get("avatar")
-    avatar_url = upload_file(file, "photos", ALLOWED_IMAGES)
+    avatar_url = upload_file(
+        request.files.get("avatar"), "photos", ALLOWED_IMAGES
+    )
 
     if not avatar_url:
         return redirect(f'/profile/{session["user_id"]}')
@@ -998,7 +862,7 @@ def upload_avatar():
     try:
         existing = supabase.table("profiles").select("user_id").eq(
             "user_id", session["user_id"]
-        ).execute().data
+        ).execute().data or []
 
         if existing:
             supabase.table("profiles").update({
@@ -1010,8 +874,8 @@ def upload_avatar():
                 "avatar": avatar_url
             }).execute()
 
-    except Exception:
-        pass
+    except Exception as error:
+        print("Avatar error:", error)
 
     return redirect(f'/profile/{session["user_id"]}')
 
@@ -1026,14 +890,15 @@ def remove_avatar():
         supabase.table("profiles").update({
             "avatar": None
         }).eq("user_id", session["user_id"]).execute()
-    except Exception:
-        pass
+    except Exception as error:
+        print("Avatar remove error:", error)
 
     return redirect(f'/profile/{session["user_id"]}')
 
-# ==========================================
-# VYKRESLENÍ PŘÍSPĚVKŮ
-# ==========================================
+
+# =====================================================
+# PŘÍSPĚVKY
+# =====================================================
 
 def render_posts(posts):
     if not posts:
@@ -1043,16 +908,13 @@ def render_posts(posts):
 
     for post in posts:
         post_id = post["id"]
-        user_id = post["user_id"]
-        filename = post["filename"]
-
-        username = get_username(user_id)
-        avatar = get_avatar(user_id)
+        owner_id = post["user_id"]
+        username = get_username(owner_id)
+        avatar = get_avatar(owner_id)
 
         avatar_html = (
             f'<img class="avatar" src="{esc(avatar)}">'
-            if avatar else
-            '<div class="avatar"></div>'
+            if avatar else '<div class="avatar"></div>'
         )
 
         likes = supabase.table("likes").select("id,user_id").eq(
@@ -1063,43 +925,43 @@ def render_posts(posts):
             "post_id", post_id
         ).order("created_at").execute().data or []
 
-        liked = any(
-            like["user_id"] == session["user_id"]
-            for like in likes
-        )
-
+        liked = any(item["user_id"] == session["user_id"] for item in likes)
         like_label = "♥ Líbí se ti" if liked else "♡ To se mi líbí"
 
         comment_html = ""
 
         for comment in comments:
-            comment_user = get_username(comment["user_id"])
-
             comment_html += f"""
             <div class="comment">
-                <strong>{esc(comment_user)}</strong>
+                <strong>{esc(get_username(comment["user_id"]))}</strong>
                 {esc(comment["content"])}
             </div>
+            """
+
+        delete_button = ""
+
+        if owner_id == session["user_id"] or session.get("is_admin"):
+            delete_button = f"""
+            <form method="POST" action="/delete/{post_id}"
+                  onsubmit="return confirm('Opravdu smazat příspěvek?')">
+                {csrf_input()}
+                <button class="action" type="submit">Smazat</button>
+            </form>
             """
 
         output += f"""
         <article class="post-card">
             <div class="post-header">
                 {avatar_html}
-                <div>
-                    <a href="/profile/{user_id}">
-                        <strong>{esc(username)}</strong>
-                    </a>
-                    <div class="muted" style="font-size:12px">
-                        Pixora příspěvek
-                    </div>
+                <div style="flex:1">
+                    <a href="/profile/{owner_id}"><strong>{esc(username)}</strong></a>
+                    <div class="muted" style="font-size:12px">Pixora příspěvek</div>
                 </div>
+                {delete_button}
             </div>
 
-            <img class="post-image"
-                 src="{esc(filename)}"
-                 alt="Příspěvek uživatele {esc(username)}"
-                 loading="lazy">
+            <img class="post-image" src="{esc(post["filename"])}"
+                 alt="Příspěvek" loading="lazy">
 
             <div class="post-actions">
                 <form method="POST" action="/like/{post_id}" data-ajax>
@@ -1108,26 +970,17 @@ def render_posts(posts):
                         {like_label} · {len(likes)}
                     </button>
                 </form>
-
-                <span class="action">
-                    ♧ {len(comments)} komentářů
-                </span>
+                <span class="action">♧ {len(comments)} komentářů</span>
             </div>
 
             <div class="comments">
                 {comment_html}
-
-                <form method="POST"
-                      action="/comment/{post_id}"
-                      data-ajax
-                      style="display:flex;gap:8px;margin-top:12px">
+                <form method="POST" action="/comment/{post_id}"
+                      data-ajax style="display:flex;gap:8px;margin-top:12px">
                     {csrf_input()}
-                    <input class="input"
-                           name="content"
-                           placeholder="Napiš komentář..."
-                           maxlength="500"
-                           required
-                           style="margin:0">
+                    <input class="input" name="content"
+                           placeholder="Napiš komentář..." maxlength="500"
+                           required style="margin:0">
                     <button class="btn" type="submit">Odeslat</button>
                 </form>
             </div>
@@ -1136,10 +989,6 @@ def render_posts(posts):
 
     return output
 
-
-# ==========================================
-# HLAVNÍ STRÁNKA
-# ==========================================
 
 @app.route("/")
 @login_required
@@ -1154,8 +1003,7 @@ def home():
         ).execute().data or []
 
         now = datetime.now(timezone.utc)
-
-        active_stories = []
+        story_users = {}
 
         for story in stories:
             try:
@@ -1163,28 +1011,20 @@ def home():
                     story["expires_at"].replace("Z", "+00:00")
                 )
                 if expires > now:
-                    active_stories.append(story)
+                    story_users[story["user_id"]] = story
             except Exception:
                 continue
-
-        story_users = {}
-
-        for story in active_stories:
-            story_users[story["user_id"]] = story
 
         story_html = ""
 
         for story_user_id, story in story_users.items():
             story_username = get_username(story_user_id)
             story_avatar = get_avatar(story_user_id)
-
             image = story_avatar or story["filename"]
 
             story_html += f"""
-            <a class="story" href="/story/{story['id']}">
-                <div class="story-ring">
-                    <img src="{esc(image)}">
-                </div>
+            <a class="story" href="/story/{story["id"]}">
+                <div class="story-ring"><img src="{esc(image)}"></div>
                 <span>{esc(story_username[:10])}</span>
             </a>
             """
@@ -1192,65 +1032,37 @@ def home():
         if not story_html:
             story_html = '<div class="muted">Zatím žádné příběhy.</div>'
 
-        post_html = render_posts(posts)
-
         content = f"""
         <div class="card">
-            <div style="display:flex;justify-content:space-between;align-items:center">
-                <div>
-                    <h1 class="section-title" style="margin-bottom:4px">
-                        Tvůj feed
-                    </h1>
-                    <p class="muted">Co je u tebe nového?</p>
-                </div>
-                <span style="font-size:28px">✦</span>
-            </div>
+            <h1 class="section-title" style="margin-bottom:4px">Tvůj feed</h1>
+            <p class="muted">Co je u tebe nového?</p>
         </div>
 
         <div class="card">
-            <h2 class="section-title" style="font-size:19px">
-                Stories
-            </h2>
-            <div class="stories">
-                {story_html}
-            </div>
+            <h2 class="section-title" style="font-size:19px">Stories</h2>
+            <div class="stories">{story_html}</div>
             <a href="/stories/upload" class="btn btn-secondary"
-               style="display:inline-block;margin-top:12px">
-                + Přidat příběh
-            </a>
+               style="display:inline-block;margin-top:12px">+ Přidat příběh</a>
         </div>
 
         <div class="card">
-            <h2 class="section-title" style="font-size:19px">
-                Vytvořit příspěvek
-            </h2>
-
-            <form method="POST" action="/upload"
-                  enctype="multipart/form-data">
+            <h2 class="section-title" style="font-size:19px">Vytvořit příspěvek</h2>
+            <form method="POST" action="/upload" enctype="multipart/form-data">
                 {csrf_input()}
-                <input class="input" type="file" name="photo"
-                       accept="image/*" required>
-                <button class="btn" style="width:100%">
-                    + Sdílet příspěvek
-                </button>
+                <input class="input" type="file" name="photo" accept="image/*" required>
+                <button class="btn" style="width:100%">+ Sdílet příspěvek</button>
             </form>
         </div>
 
-        {post_html}
+        {render_posts(posts)}
         """
 
-        return page(content, "Domů", "home")
+        return page(content, "Domů")
 
-    except Exception:
-        return page(
-            '<div class="card empty">Feed se nepodařilo načíst. Zkus to později.</div>',
-            "Domů"
-        )
+    except Exception as error:
+        print("Home error:", error)
+        return page('<div class="card empty">Feed se nepodařilo načíst.</div>', "Domů")
 
-
-# ==========================================
-# NAHRÁNÍ PŘÍSPĚVKU
-# ==========================================
 
 @app.route("/upload", methods=["POST"])
 @login_required
@@ -1258,14 +1070,12 @@ def upload_post():
     if not check_csrf():
         return redirect("/")
 
-    file = request.files.get("photo")
-    photo_url = upload_file(file, "photos", ALLOWED_IMAGES)
+    photo_url = upload_file(
+        request.files.get("photo"), "photos", ALLOWED_IMAGES
+    )
 
     if not photo_url:
-        return page(
-            '<div class="card empty">Fotku se nepodařilo nahrát. Zkontroluj její formát.</div>',
-            "Chyba"
-        )
+        return page('<div class="card empty">Fotku se nepodařilo nahrát.</div>', "Chyba")
 
     try:
         supabase.table("posts").insert({
@@ -1275,42 +1085,32 @@ def upload_post():
 
         return redirect("/")
 
-    except Exception:
-        return page(
-            '<div class="card empty">Příspěvek se nepodařilo uložit.</div>',
-            "Chyba"
-        )
+    except Exception as error:
+        print("Post upload error:", error)
+        return page('<div class="card empty">Příspěvek se nepodařilo uložit.</div>', "Chyba")
 
-
-# ==========================================
-# LAJKOVÁNÍ
-# ==========================================
 
 @app.route("/like/<int:post_id>", methods=["POST"])
 @login_required
 def like_post(post_id):
     if not check_csrf():
-        return jsonify({
-            "success": False,
-            "error": "Neplatný bezpečnostní token."
-        }), 403
+        return jsonify({"success": False, "error": "Neplatný token."}), 403
 
     my_id = session["user_id"]
 
     try:
-        post = supabase.table("posts").select("id").eq(
+        posts = supabase.table("posts").select("id,user_id").eq(
             "id", post_id
-        ).limit(1).execute().data
+        ).limit(1).execute().data or []
 
-        if not post:
-            return jsonify({
-                "success": False,
-                "error": "Příspěvek neexistuje."
-            }), 404
+        if not posts:
+            return jsonify({"success": False, "error": "Příspěvek neexistuje."}), 404
+
+        owner_id = posts[0]["user_id"]
 
         existing = supabase.table("likes").select("id").eq(
             "post_id", post_id
-        ).eq("user_id", my_id).execute().data
+        ).eq("user_id", my_id).execute().data or []
 
         if existing:
             supabase.table("likes").delete().eq(
@@ -1324,60 +1124,43 @@ def like_post(post_id):
             }).execute()
             liked = True
 
-        count = supabase.table("likes").select(
-            "id"
-        ).eq("post_id", post_id).execute().data or []
+            create_notification(
+                owner_id,
+                my_id,
+                "like",
+                f"{get_username(my_id)} označil/a tvůj příspěvek jako To se mi líbí.",
+                post_id
+            )
 
-        return jsonify({
-            "success": True,
-            "liked": liked,
-            "count": len(count)
-        })
+        count = supabase.table("likes").select("id").eq(
+            "post_id", post_id
+        ).execute().data or []
 
-    except Exception:
-        return jsonify({
-            "success": False,
-            "error": "Lajk se nepodařilo uložit."
-        }), 500
+        return jsonify({"success": True, "liked": liked, "count": len(count)})
 
+    except Exception as error:
+        print("Like error:", error)
+        return jsonify({"success": False, "error": "Lajk se nepodařilo uložit."}), 500
 
-# ==========================================
-# KOMENTÁŘE
-# ==========================================
 
 @app.route("/comment/<int:post_id>", methods=["POST"])
 @login_required
 def add_comment(post_id):
     if not check_csrf():
-        return jsonify({
-            "success": False,
-            "error": "Neplatný bezpečnostní token."
-        }), 403
+        return jsonify({"success": False, "error": "Neplatný token."}), 403
 
     content = request.form.get("content", "").strip()
 
-    if not content:
-        return jsonify({
-            "success": False,
-            "error": "Komentář nemůže být prázdný."
-        }), 400
-
-    if len(content) > 500:
-        return jsonify({
-            "success": False,
-            "error": "Komentář je příliš dlouhý."
-        }), 400
+    if not content or len(content) > 500:
+        return jsonify({"success": False, "error": "Komentář musí mít 1 až 500 znaků."}), 400
 
     try:
-        post = supabase.table("posts").select("id").eq(
+        posts = supabase.table("posts").select("id,user_id").eq(
             "id", post_id
-        ).limit(1).execute().data
+        ).limit(1).execute().data or []
 
-        if not post:
-            return jsonify({
-                "success": False,
-                "error": "Příspěvek neexistuje."
-            }), 404
+        if not posts:
+            return jsonify({"success": False, "error": "Příspěvek neexistuje."}), 404
 
         supabase.table("comments").insert({
             "post_id": post_id,
@@ -1385,20 +1168,24 @@ def add_comment(post_id):
             "content": content
         }).execute()
 
-        return jsonify({
-            "success": True
-        })
+        create_notification(
+            posts[0]["user_id"],
+            session["user_id"],
+            "comment",
+            f"{get_username(session['user_id'])} okomentoval/a tvůj příspěvek.",
+            post_id
+        )
 
-    except Exception:
-        return jsonify({
-            "success": False,
-            "error": "Komentář se nepodařilo uložit."
-        }), 500
+        return jsonify({"success": True})
+
+    except Exception as error:
+        print("Comment error:", error)
+        return jsonify({"success": False, "error": "Komentář se nepodařilo uložit."}), 500
 
 
-# ==========================================
+# =====================================================
 # OBJEVOVAT
-# ==========================================
+# =====================================================
 
 @app.route("/explore")
 @login_required
@@ -1414,70 +1201,55 @@ def explore():
                 if query.lower() in user["username"].lower()
             ]
 
-        users = [
-            user for user in users
-            if user["id"] != session["user_id"]
-        ]
+        users = [user for user in users if user["id"] != session["user_id"]]
 
-        users_html = ""
+        output = ""
 
         for user in users[:40]:
             avatar = get_avatar(user["id"])
-
             avatar_html = (
                 f'<img class="avatar" src="{esc(avatar)}">'
-                if avatar else
-                '<div class="avatar"></div>'
+                if avatar else '<div class="avatar"></div>'
             )
 
-            users_html += f"""
-            <div class="card"
-                 style="display:flex;align-items:center;gap:12px">
+            output += f"""
+            <div class="card" style="display:flex;align-items:center;gap:12px">
                 {avatar_html}
                 <div style="flex:1">
                     <strong>{esc(user["username"])}</strong>
-                    <div class="muted" style="font-size:12px">
-                        Uživatel Pixory
-                    </div>
+                    <div class="muted" style="font-size:12px">Uživatel Pixory</div>
                 </div>
-                <a class="btn btn-secondary"
-                   href="/profile/{user['id']}">
-                    Profil
-                </a>
+                <a class="btn btn-secondary" href="/profile/{user["id"]}">Profil</a>
             </div>
             """
 
-        if not users_html:
-            users_html = '<div class="card empty">Žádní uživatelé nenalezeni.</div>'
+        if not output:
+            output = '<div class="card empty">Žádní uživatelé nenalezeni.</div>'
 
         content = f"""
         <div class="card">
             <h1 class="section-title">Objevovat</h1>
             <p class="muted">Najdi nové lidi na Pixore.</p>
-
             <form method="GET">
-                <input class="input" name="q"
-                       value="{esc(query)}"
+                <input class="input" name="q" value="{esc(query)}"
                        placeholder="Hledat uživatele...">
                 <button class="btn">Hledat</button>
             </form>
         </div>
-
         <h2 class="section-title">Uživatelé</h2>
-        {users_html}
+        {output}
         """
 
-        return page(content, "Objevovat", "explore")
+        return page(content, "Objevovat")
 
-    except Exception:
-        return page(
-            '<div class="card empty">Vyhledávání se nepodařilo načíst.</div>',
-            "Objevovat"
-        )
+    except Exception as error:
+        print("Explore error:", error)
+        return page('<div class="card empty">Vyhledávání se nepodařilo načíst.</div>', "Objevovat")
 
-# ==========================================
+
+# =====================================================
 # REELS
-# ==========================================
+# =====================================================
 
 @app.route("/reels")
 @login_required
@@ -1496,10 +1268,7 @@ def reels():
                 "reel_id", reel["id"]
             ).execute().data or []
 
-            liked = any(
-                like["user_id"] == session["user_id"]
-                for like in likes
-            )
+            liked = any(item["user_id"] == session["user_id"] for item in likes)
 
             music_html = ""
 
@@ -1509,35 +1278,22 @@ def reels():
                 ).eq("id", reel["music_track_id"]).limit(1).execute().data or []
 
                 if tracks:
-                    music_html = f"""
-                    <p class="muted" style="margin-top:8px">
-                        ♪ {esc(tracks[0]["title"])} – {esc(tracks[0]["artist"])}
-                    </p>
-                    """
+                    track_title = tracks[0]["title"]
+                    track_artist = tracks[0]["artist"]
+                    music_html = f'<p class="muted">♪ {esc(track_title)} – {esc(track_artist)}</p>'
 
             output += f"""
-            <article class="card" style="margin-bottom:25px">
-                <div style="display:flex;align-items:center;gap:12px;margin-bottom:15px">
-                    <a href="/profile/{reel['user_id']}">
-                        <strong>{esc(username)}</strong>
-                    </a>
-                    <span class="muted">· Reel</span>
-                </div>
-
+            <article class="card">
+                <a href="/profile/{reel["user_id"]}"><strong>{esc(username)}</strong></a>
                 <video class="reel-video" controls playsinline preload="metadata">
-                    <source src="{esc(reel['filename'])}">
+                    <source src="{esc(reel["filename"])}">
                 </video>
-
                 <p style="margin-top:12px">{esc(reel.get("caption", ""))}</p>
-
                 {music_html}
-
-                <form method="POST" action="/reel/like/{reel['id']}"
-                      style="margin-top:12px">
+                <form method="POST" action="/reel/like/{reel["id"]}" style="margin-top:12px">
                     {csrf_input()}
                     <button class="btn btn-secondary">
-                        {"♥ Líbí se ti" if liked else "♡ To se mi líbí"}
-                        · {len(likes)}
+                        {"♥ Líbí se ti" if liked else "♡ To se mi líbí"} · {len(likes)}
                     </button>
                 </form>
             </article>
@@ -1546,29 +1302,19 @@ def reels():
         if not output:
             output = '<div class="card empty">Zatím žádná Reels videa.</div>'
 
-        content = f"""
-        <div class="card">
-            <h1 class="section-title">Reels</h1>
-            <p class="muted">Krátká videa od lidí na Pixore.</p>
-            <a href="/reels/upload" class="btn" style="display:inline-block;margin-top:15px">
-                + Přidat Reel
-            </a>
-        </div>
-        {output}
-        """
+        return page(f"""
+            <div class="card">
+                <h1 class="section-title">Reels</h1>
+                <p class="muted">Krátká videa od lidí na Pixore.</p>
+                <a href="/reels/upload" class="btn" style="display:inline-block;margin-top:15px">+ Přidat Reel</a>
+            </div>
+            {output}
+        """, "Reels")
 
-        return page(content, "Reels", "reels")
+    except Exception as error:
+        print("Reels error:", error)
+        return page('<div class="card empty">Reels se nepodařilo načíst.</div>', "Reels")
 
-    except Exception:
-        return page(
-            '<div class="card empty">Reels se nepodařilo načíst.</div>',
-            "Reels"
-        )
-
-
-# ==========================================
-# NAHRÁNÍ REELU
-# ==========================================
 
 @app.route("/reels/upload", methods=["GET", "POST"])
 @login_required
@@ -1579,26 +1325,26 @@ def upload_reel():
         if not check_csrf():
             error = "Neplatný bezpečnostní token."
         else:
-            file = request.files.get("video")
             caption = request.form.get("caption", "").strip()
             music_id = request.form.get("music_track_id", "").strip()
 
             if len(caption) > 500:
                 error = "Popisek je příliš dlouhý."
             else:
-                video_url = upload_file(file, "videos", ALLOWED_VIDEOS)
+                video_url = upload_file(
+                    request.files.get("video"), "videos", ALLOWED_VIDEOS
+                )
 
                 if not video_url:
                     error = "Video se nepodařilo nahrát."
-
                 else:
                     try:
                         music_track_id = int(music_id) if music_id else None
 
                         if music_track_id:
-                            track = supabase.table("music_tracks").select(
-                                "id"
-                            ).eq("id", music_track_id).limit(1).execute().data
+                            track = supabase.table("music_tracks").select("id").eq(
+                                "id", music_track_id
+                            ).limit(1).execute().data or []
 
                             if not track:
                                 music_track_id = None
@@ -1612,7 +1358,8 @@ def upload_reel():
 
                         return redirect("/reels")
 
-                    except Exception:
+                    except Exception as error_detail:
+                        print("Reel upload error:", error_detail)
                         error = "Reel se nepodařilo uložit."
 
     try:
@@ -1625,36 +1372,21 @@ def upload_reel():
     options = '<option value="">Bez hudby</option>'
 
     for track in tracks:
-        options += f"""
-        <option value="{track['id']}">
-            {esc(track["title"])} – {esc(track["artist"])}
-        </option>
-        """
+        options += f'<option value="{track["id"]}">{esc(track["title"])} – {esc(track["artist"])}</option>'
 
     content = f"""
     <div class="card">
         <h1 class="section-title">Přidat Reel</h1>
-        <p class="muted">Nahraj krátké video.</p>
-
         <form method="POST" enctype="multipart/form-data">
             {csrf_input()}
-
             <label>Video</label>
             <input class="input" type="file" name="video"
                    accept="video/mp4,video/webm,video/quicktime" required>
-
             <label>Popisek</label>
-            <textarea class="input" name="caption"
-                      maxlength="500" rows="3"
-                      placeholder="O čem je tvoje video?"></textarea>
-
+            <textarea class="input" name="caption" maxlength="500" rows="3"></textarea>
             <label>Hudba</label>
-            <select class="input" name="music_track_id">
-                {options}
-            </select>
-
+            <select class="input" name="music_track_id">{options}</select>
             <p style="color:#ff7373">{esc(error)}</p>
-
             <button class="btn" style="width:100%">Zveřejnit Reel</button>
         </form>
     </div>
@@ -1662,10 +1394,6 @@ def upload_reel():
 
     return page(content, "Nový Reel")
 
-
-# ==========================================
-# LAJKY REELS
-# ==========================================
 
 @app.route("/reel/like/<int:reel_id>", methods=["POST"])
 @login_required
@@ -1678,14 +1406,14 @@ def like_reel(reel_id):
     try:
         reel = supabase.table("reels").select("id").eq(
             "id", reel_id
-        ).limit(1).execute().data
+        ).limit(1).execute().data or []
 
         if not reel:
             return redirect("/reels")
 
         existing = supabase.table("reel_likes").select("id").eq(
             "reel_id", reel_id
-        ).eq("user_id", my_id).execute().data
+        ).eq("user_id", my_id).execute().data or []
 
         if existing:
             supabase.table("reel_likes").delete().eq(
@@ -1697,15 +1425,15 @@ def like_reel(reel_id):
                 "user_id": my_id
             }).execute()
 
-    except Exception:
-        pass
+    except Exception as error:
+        print("Reel like error:", error)
 
     return redirect("/reels")
 
 
-# ==========================================
-# STORIES – NAHRÁNÍ
-# ==========================================
+# =====================================================
+# STORIES
+# =====================================================
 
 @app.route("/stories/upload", methods=["GET", "POST"])
 @login_required
@@ -1720,17 +1448,11 @@ def upload_story():
             ext = file_extension(file.filename) if file and file.filename else ""
 
             if ext in ALLOWED_IMAGES:
-                bucket = "photos"
-                media_type = "image"
-                allowed = ALLOWED_IMAGES
+                bucket, media_type, allowed = "photos", "image", ALLOWED_IMAGES
             elif ext in ALLOWED_VIDEOS:
-                bucket = "videos"
-                media_type = "video"
-                allowed = ALLOWED_VIDEOS
+                bucket, media_type, allowed = "videos", "video", ALLOWED_VIDEOS
             else:
-                bucket = None
-                media_type = None
-                allowed = set()
+                bucket, media_type, allowed = None, None, set()
 
             story_url = upload_file(file, bucket, allowed) if bucket else None
 
@@ -1745,23 +1467,20 @@ def upload_story():
                     }).execute()
 
                     return redirect("/")
-                except Exception:
+
+                except Exception as error_detail:
+                    print("Story error:", error_detail)
                     error = "Story se nepodařilo uložit."
 
     content = f"""
     <div class="card">
         <h1 class="section-title">Nová Story</h1>
         <p class="muted">Příběh bude dostupný 24 hodin.</p>
-
         <form method="POST" enctype="multipart/form-data">
             {csrf_input()}
-
             <input class="input" type="file" name="story"
-                   accept="image/*,video/mp4,video/webm,video/quicktime"
-                   required>
-
+                   accept="image/*,video/mp4,video/webm,video/quicktime" required>
             <p style="color:#ff7373">{esc(error)}</p>
-
             <button class="btn" style="width:100%">Sdílet Story</button>
         </form>
     </div>
@@ -1769,10 +1488,6 @@ def upload_story():
 
     return page(content, "Nová Story")
 
-
-# ==========================================
-# ZOBRAZENÍ STORY
-# ==========================================
 
 @app.route("/story/<int:story_id>")
 @login_required
@@ -1801,42 +1516,39 @@ def view_story(story_id):
             "viewer_id": session["user_id"]
         }, on_conflict="story_id,viewer_id").execute()
 
+        story_filename = esc(story["filename"])
+
         if story["media_type"] == "video":
             media = f"""
             <video controls autoplay playsinline class="reel-video">
-                <source src="{esc(story["filename"])}">
+                <source src="{story_filename}">
             </video>
             """
         else:
             media = f"""
-            <img src="{esc(story["filename"])}"
+            <img src="{story_filename}"
                  style="width:100%;max-height:75vh;object-fit:contain">
             """
 
-        content = f"""
-        <div class="card">
-            <div style="display:flex;justify-content:space-between;margin-bottom:15px">
-                <strong>{esc(username)}</strong>
-                <a href="/" class="muted">Zavřít ×</a>
+        return page(f"""
+            <div class="card">
+                <div style="display:flex;justify-content:space-between;margin-bottom:15px">
+                    <strong>{esc(username)}</strong>
+                    <a href="/" class="muted">Zavřít ×</a>
+                </div>
+                {media}
+                <p class="muted" style="margin-top:15px">Tento příběh po 24 hodinách zmizí.</p>
             </div>
+        """, "Story")
 
-            {media}
-
-            <p class="muted" style="margin-top:15px">
-                Tento příběh po 24 hodinách zmizí.
-            </p>
-        </div>
-        """
-
-        return page(content, "Story")
-
-    except Exception:
+    except Exception as error:
+        print("Story view error:", error)
         return redirect("/")
 
 
-# ==========================================
-# HUDEBNÍ KNIHOVNA
-# ==========================================
+# =====================================================
+# HUDBA
+# =====================================================
 
 @app.route("/music")
 @login_required
@@ -1849,15 +1561,14 @@ def music_library():
         output = ""
 
         for track in tracks:
-            audio_url = supabase.storage.from_(
-                "music"
-            ).get_public_url(track["filename"])
+            audio_url = supabase.storage.from_("music").get_public_url(
+                track["filename"]
+            )
 
             output += f"""
             <div class="card">
                 <strong>{esc(track["title"])}</strong>
                 <p class="muted">{esc(track["artist"])}</p>
-
                 <audio controls style="width:100%;margin-top:12px">
                     <source src="{esc(audio_url)}">
                 </audio>
@@ -1867,28 +1578,18 @@ def music_library():
         if not output:
             output = '<div class="card empty">Hudební knihovna je zatím prázdná.</div>'
 
-        content = f"""
-        <div class="card">
-            <h1 class="section-title">Hudební knihovna</h1>
-            <p class="muted">
-                Hudba dostupná pro Reels.
-            </p>
-        </div>
-        {output}
-        """
+        return page(f"""
+            <div class="card">
+                <h1 class="section-title">Hudební knihovna</h1>
+                <p class="muted">Hudba dostupná pro Reels.</p>
+            </div>
+            {output}
+        """, "Hudba")
 
-        return page(content, "Hudba")
+    except Exception as error:
+        print("Music error:", error)
+        return page('<div class="card empty">Hudbu se nepodařilo načíst.</div>', "Hudba")
 
-    except Exception:
-        return page(
-            '<div class="card empty">Hudbu se nepodařilo načíst.</div>',
-            "Hudba"
-        )
-
-
-# ==========================================
-# ADMIN – PŘIDÁNÍ HUDBY
-# ==========================================
 
 @app.route("/admin/music", methods=["GET", "POST"])
 @login_required
@@ -1907,12 +1608,13 @@ def admin_music():
         else:
             title = request.form.get("title", "").strip()
             artist = request.form.get("artist", "").strip()
-            file = request.files.get("music")
 
             if not title or not artist:
                 error = "Vyplň název a interpreta."
             else:
-                music_url = upload_file(file, "music", ALLOWED_AUDIO)
+                music_url = upload_file(
+                    request.files.get("music"), "music", ALLOWED_AUDIO
+                )
 
                 if not music_url:
                     error = "Hudbu se nepodařilo nahrát."
@@ -1928,38 +1630,24 @@ def admin_music():
 
                         return redirect("/music")
 
-                    except Exception:
+                    except Exception as error_detail:
+                        print("Admin music error:", error_detail)
                         error = "Hudbu se nepodařilo uložit."
 
-    content = f"""
-    <div class="card">
-        <h1 class="section-title">Přidat hudbu</h1>
+    return page(f"""
+        <div class="card">
+            <h1 class="section-title">Přidat hudbu</h1>
+            <form method="POST" enctype="multipart/form-data">
+                {csrf_input()}
+                <input class="input" name="title" placeholder="Název skladby" required>
+                <input class="input" name="artist" placeholder="Interpret" required>
+                <input class="input" type="file" name="music" accept="audio/*" required>
+                <p style="color:#ff7373">{esc(error)}</p>
+                <button class="btn">Nahrát hudbu</button>
+            </form>
+        </div>
+    """, "Admin – hudba")
 
-        <form method="POST" enctype="multipart/form-data">
-            {csrf_input()}
-
-            <input class="input" name="title"
-                   placeholder="Název skladby" required>
-
-            <input class="input" name="artist"
-                   placeholder="Interpret" required>
-
-            <input class="input" type="file" name="music"
-                   accept="audio/*" required>
-
-            <p style="color:#ff7373">{esc(error)}</p>
-
-            <button class="btn">Nahrát hudbu</button>
-        </form>
-    </div>
-    """
-
-    return page(content, "Admin – hudba")
-
-
-# ==========================================
-# ADMIN PŘIHLÁŠENÍ
-# ==========================================
 
 @app.route("/admin", methods=["GET", "POST"])
 @login_required
@@ -1970,33 +1658,30 @@ def admin_login():
         if not check_csrf():
             error = "Neplatný bezpečnostní token."
         elif ADMIN_PASSWORD and secrets.compare_digest(
-            request.form.get("password", ""),
-            ADMIN_PASSWORD
+            request.form.get("password", ""), ADMIN_PASSWORD
         ):
             session["is_admin"] = True
             return redirect("/admin/music")
         else:
             error = "Nesprávné heslo."
 
-    content = f"""
-    <div class="card">
-        <h1 class="section-title">Admin přihlášení</h1>
+    return page(f"""
+        <div class="card">
+            <h1 class="section-title">Admin přihlášení</h1>
+            <form method="POST">
+                {csrf_input()}
+                <input class="input" type="password" name="password"
+                       placeholder="Admin heslo" required>
+                <p style="color:#ff7373">{esc(error)}</p>
+                <button class="btn">Přihlásit jako admin</button>
+            </form>
+        </div>
+    """, "Admin")
 
-        <form method="POST">
-            {csrf_input()}
-            <input class="input" type="password"
-                   name="password" placeholder="Admin heslo" required>
-            <p style="color:#ff7373">{esc(error)}</p>
-            <button class="btn">Přihlásit jako admin</button>
-        </form>
-    </div>
-    """
 
-    return page(content, "Admin")
-
-# ==========================================
-# CHAT – SEZNAM KONVERZACÍ
-# ==========================================
+# =====================================================
+# ZPRÁVY
+# =====================================================
 
 @app.route("/messages")
 @login_required
@@ -2030,8 +1715,7 @@ def messages():
 
             avatar_html = (
                 f'<img class="avatar" src="{esc(avatar)}">'
-                if avatar else
-                '<div class="avatar"></div>'
+                if avatar else '<div class="avatar"></div>'
             )
 
             output += f"""
@@ -2040,43 +1724,26 @@ def messages():
                 {avatar_html}
                 <div>
                     <strong>{esc(username)}</strong>
-                    <p class="muted" style="font-size:12px">
-                        Otevřít konverzaci
-                    </p>
+                    <p class="muted" style="font-size:12px">Otevřít konverzaci</p>
                 </div>
             </a>
             """
 
         if not output:
-            output = """
-            <div class="card empty">
-                Zatím nemáš žádné konverzace.
-                <br><br>
-                Najdi někoho na stránce Objevovat.
+            output = '<div class="card empty">Zatím nemáš žádné konverzace. Najdi někoho na Objevovat.</div>'
+
+        return page(f"""
+            <div class="card">
+                <h1 class="section-title">Zprávy</h1>
+                <p class="muted">Tvoje soukromé konverzace.</p>
             </div>
-            """
+            {output}
+        """, "Zprávy")
 
-        content = f"""
-        <div class="card">
-            <h1 class="section-title">Zprávy</h1>
-            <p class="muted">Tvoje soukromé konverzace.</p>
-        </div>
+    except Exception as error:
+        print("Messages error:", error)
+        return page('<div class="card empty">Zprávy se nepodařilo načíst. Zkontroluj tabulku messages.</div>', "Zprávy")
 
-        {output}
-        """
-
-        return page(content, "Zprávy")
-
-    except Exception:
-        return page(
-            '<div class="card empty">Zprávy se nepodařilo načíst. Zkontroluj tabulku messages.</div>',
-            "Zprávy"
-        )
-
-
-# ==========================================
-# CHAT – KONKRÉTNÍ KONVERZACE
-# ==========================================
 
 @app.route("/chat/<int:user_id>", methods=["GET", "POST"])
 @login_required
@@ -2088,7 +1755,7 @@ def chat(user_id):
 
     target = supabase.table("users").select("id,username").eq(
         "id", user_id
-    ).limit(1).execute().data
+    ).limit(1).execute().data or []
 
     if not target:
         return redirect("/messages")
@@ -2097,39 +1764,32 @@ def chat(user_id):
 
     if request.method == "POST":
         if not check_csrf():
-            return jsonify({
-                "success": False,
-                "error": "Neplatný bezpečnostní token."
-            }), 403
+            return jsonify({"success": False, "error": "Neplatný token."}), 403
 
-        content = request.form.get("content", "").strip()
+        message_content = request.form.get("content", "").strip()
 
-        if not content:
-            return jsonify({
-                "success": False,
-                "error": "Zpráva nemůže být prázdná."
-            }), 400
-
-        if len(content) > 2000:
-            return jsonify({
-                "success": False,
-                "error": "Zpráva je příliš dlouhá."
-            }), 400
+        if not message_content or len(message_content) > 2000:
+            return jsonify({"success": False, "error": "Zpráva musí mít 1 až 2000 znaků."}), 400
 
         try:
             supabase.table("messages").insert({
                 "sender_id": my_id,
                 "receiver_id": user_id,
-                "content": content
+                "content": message_content
             }).execute()
+
+            create_notification(
+                user_id,
+                my_id,
+                "message",
+                f"{get_username(my_id)} ti poslal/a zprávu."
+            )
 
             return jsonify({"success": True})
 
-        except Exception:
-            return jsonify({
-                "success": False,
-                "error": "Zprávu se nepodařilo odeslat."
-            }), 500
+        except Exception as error:
+            print("Send message error:", error)
+            return jsonify({"success": False, "error": "Zprávu se nepodařilo odeslat."}), 500
 
     content = f"""
     <div class="card">
@@ -2148,14 +1808,11 @@ def chat(user_id):
             <div class="empty">Načítám zprávy...</div>
         </div>
 
-        <form id="chat-form" method="POST"
-              action="/chat/{user_id}"
+        <form id="chat-form" method="POST" action="/chat/{user_id}"
               style="display:flex;gap:8px;margin-top:15px">
             {csrf_input()}
-            <input class="input" name="content"
-                   id="chat-input"
-                   maxlength="2000"
-                   placeholder="Napiš zprávu..."
+            <input class="input" name="content" id="chat-input"
+                   maxlength="2000" placeholder="Napiš zprávu..."
                    required style="margin:0">
             <button class="btn">Odeslat</button>
         </form>
@@ -2176,16 +1833,14 @@ def chat(user_id):
             const text = document.createElement("div");
             text.textContent = message.content || "";
             bubble.appendChild(text);
-
             box.appendChild(bubble);
         }}
 
         async function loadMessages() {{
             try {{
-                const response = await fetch(
-                    "/chat/{user_id}/messages",
-                    {{cache: "no-store"}}
-                );
+                const response = await fetch("/chat/{user_id}/messages", {{
+                    cache:"no-store"
+                }});
 
                 if (!response.ok) return;
 
@@ -2211,15 +1866,10 @@ def chat(user_id):
         form.addEventListener("submit", async event => {{
             event.preventDefault();
 
-            const data = new FormData(form);
-
             try {{
                 const response = await fetch(form.action, {{
-                    method: "POST",
-                    body: data,
-                    headers: {{
-                        "X-Requested-With": "XMLHttpRequest"
-                    }}
+                    method:"POST",
+                    body:new FormData(form)
                 }});
 
                 const result = await response.json();
@@ -2245,10 +1895,6 @@ def chat(user_id):
     return page(content, f"Chat – {username}")
 
 
-# ==========================================
-# CHAT – NAČÍTÁNÍ ZPRÁV
-# ==========================================
-
 @app.route("/chat/<int:user_id>/messages")
 @login_required
 def chat_messages(user_id):
@@ -2260,7 +1906,7 @@ def chat_messages(user_id):
     try:
         target = supabase.table("users").select("id").eq(
             "id", user_id
-        ).limit(1).execute().data
+        ).limit(1).execute().data or []
 
         if not target:
             return jsonify({"error": "Uživatel neexistuje"}), 404
@@ -2274,15 +1920,14 @@ def chat_messages(user_id):
 
         return jsonify(msgs)
 
-    except Exception:
-        return jsonify({
-            "error": "Chyba při načítání zpráv"
-        }), 500
+    except Exception as error:
+        print("Chat messages error:", error)
+        return jsonify({"error": "Chyba při načítání zpráv"}), 500
 
 
-# ==========================================
+# =====================================================
 # UPOZORNĚNÍ
-# ==========================================
+# =====================================================
 
 @app.route("/notifications")
 @login_required
@@ -2296,42 +1941,65 @@ def notifications():
             "created_at", desc=True
         ).limit(50).execute().data or []
 
+        # Zobrazíme upozornění a označíme je jako přečtená.
+        unread_ids = [
+            item["id"] for item in rows
+            if not item.get("is_read", False)
+        ]
+
+        if unread_ids:
+            supabase.table("notifications").update({
+                "is_read": True
+            }).in_("id", unread_ids).eq("user_id", my_id).execute()
+
         output = ""
 
         for item in rows:
-            text = item.get("content") or item.get("message") or "Nové upozornění"
+            notification_text = item.get("content") or "Nové upozornění"
+            sender_id = item.get("sender_id")
+            sender_name = get_username(sender_id) if sender_id else "Pixora"
+            was_unread = not item.get("is_read", False)
+
+            post_link = ""
+
+            if item.get("post_id"):
+                post_link = f'<a class="btn btn-secondary" href="/#post-{item["post_id"]}">Zobrazit</a>'
 
             output += f"""
-            <div class="card">
-                <p>{esc(text)}</p>
-                <span class="muted" style="font-size:12px">
-                    {esc(item.get("created_at", ""))}
-                </span>
+            <div class="card notification {"unread" if was_unread else ""}">
+                <div class="notification-dot {"read" if not was_unread else ""}"></div>
+                <div style="flex:1">
+                    <p>{esc(notification_text)}</p>
+                    <span class="muted" style="font-size:12px">
+                        {esc(sender_name)} · {esc(item.get("created_at", ""))}
+                    </span>
+                </div>
+                {post_link}
             </div>
             """
 
         if not output:
-            output = """
-            <div class="card empty">
-                Zatím nemáš žádná upozornění.
+            output = '<div class="card empty">Zatím nemáš žádná upozornění.</div>'
+
+        return page(f"""
+            <div class="card">
+                <h1 class="section-title">Upozornění</h1>
+                <p class="muted">Tady najdeš novinky o svém účtu.</p>
             </div>
-            """
+            {output}
+        """, "Upozornění")
 
+    except Exception as error:
+        print("Notifications error:", error)
         return page(
-            f'<h1 class="section-title">Upozornění</h1>{output}',
+            '<div class="card empty">Upozornění nejsou dostupná. Zkontroluj tabulku notifications.</div>',
             "Upozornění"
         )
 
-    except Exception:
-        return page(
-            '<div class="card empty">Upozornění zatím nejsou dostupná. Je potřeba ověřit strukturu tabulky notifications.</div>',
-            "Upozornění"
-        )
 
-
-# ==========================================
+# =====================================================
 # MAZÁNÍ PŘÍSPĚVKŮ
-# ==========================================
+# =====================================================
 
 @app.route("/delete/<int:post_id>", methods=["POST"])
 @login_required
@@ -2344,7 +2012,7 @@ def delete_photo(post_id):
     try:
         post = supabase.table("posts").select("*").eq(
             "id", post_id
-        ).limit(1).execute().data
+        ).limit(1).execute().data or []
 
         if not post:
             return redirect("/")
@@ -2352,27 +2020,20 @@ def delete_photo(post_id):
         if post[0]["user_id"] != my_id and not session.get("is_admin"):
             return redirect("/")
 
-        supabase.table("likes").delete().eq(
-            "post_id", post_id
-        ).execute()
+        supabase.table("likes").delete().eq("post_id", post_id).execute()
+        supabase.table("comments").delete().eq("post_id", post_id).execute()
+        supabase.table("notifications").delete().eq("post_id", post_id).execute()
+        supabase.table("posts").delete().eq("id", post_id).execute()
 
-        supabase.table("comments").delete().eq(
-            "post_id", post_id
-        ).execute()
-
-        supabase.table("posts").delete().eq(
-            "id", post_id
-        ).execute()
-
-    except Exception:
-        pass
+    except Exception as error:
+        print("Delete post error:", error)
 
     return redirect("/")
 
 
-# ==========================================
-# CHYBA – PŘÍLIŠ VELKÝ SOUBOR
-# ==========================================
+# =====================================================
+# CHYBY
+# =====================================================
 
 @app.errorhandler(413)
 def too_large(error):
@@ -2382,9 +2043,9 @@ def too_large(error):
     ), 413
 
 
-# ==========================================
-# SPUŠTĚNÍ APLIKACE
-# ==========================================
+# =====================================================
+# SPUŠTĚNÍ
+# =====================================================
 
 if __name__ == "__main__":
     app.run(
