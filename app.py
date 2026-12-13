@@ -289,7 +289,51 @@ button,.button{{border:0;background:linear-gradient(135deg,var(--purple),var(--p
 <div class="side-card"><div class="side-title">O Pixora</div><p class="muted" style="font-size:13px">Místo pro tvoje fotky, přátele a příběhy.</p><b style="color:var(--purple)">pixora.</b></div></aside>
 <main class="main-content">{content}</main><aside class="sidebar right-sidebar"><div class="side-card"><div class="side-title">Pixora tip</div><b>Sdílej svoje momenty.</b><p class="muted" style="font-size:13px">Najdi nové lidi a sleduj jejich příspěvky.</p></div></aside></div>
 <nav class="mobile-nav">{mobile}</nav>
+document.querySelectorAll(".ajax-comment-form").forEach(form => {{
+    form.addEventListener("submit", async function(event) {{
+        event.preventDefault();
 
+        const input = form.querySelector('input[name="content"]');
+        const button = form.querySelector("button");
+        const list = form.closest(".post").querySelector(".comments-list");
+
+        button.disabled = true;
+
+        try {{
+            const response = await fetch(form.action, {{
+                method: "POST",
+                body: new FormData(form),
+                headers: {{
+                    "X-Requested-With": "XMLHttpRequest"
+                }}
+            }});
+
+            const data = await response.json();
+
+            if (!response.ok) {{
+                throw new Error("Komentář se nepodařilo uložit.");
+            }}
+
+            const comment = document.createElement("div");
+            comment.className = "comment";
+
+            const username = document.createElement("b");
+            username.textContent = data.username + " ";
+
+            const content = document.createTextNode(data.content);
+
+            comment.append(username, content);
+            list.appendChild(comment);
+
+            input.value = "";
+
+        }} catch (error) {{
+            alert(error.message);
+        }}
+
+        button.disabled = false;
+    }});
+}});
 <script>
 document.querySelectorAll(".ajax-like-form").forEach(form => {{
     form.addEventListener("submit", async function(event) {{
