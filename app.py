@@ -854,7 +854,35 @@ def chats():
         content += '<div class="empty">Zatím nemáš žádné zprávy.</div>'
     return page(content + "</div>", "Zprávy")
 
+@app.route("/chat/<int:user_id>/messages")
+def chat_messages(user_id):
+    if not logged():
+        return jsonify({"error": "Nepřihlášen"}), 401
 
+    my_id = session["user_id"]
+
+    if user_id == my_id:
+        return jsonify({"error": "Neplatný chat"}), 400
+
+    try:
+        rows = supabase.table("users").select("id").eq(
+            "id", user_id
+        ).execute().data
+
+        if not rows:
+            return jsonify({"error": "Uživatel neexistuje"}), 404
+
+        msgs = supabase.table("messages").select(
+            "sender_id,receiver_id,content,created_at"
+        ).or_(
+            f"and(sender_id.eq.{my_id},receiver_id.eq.{user_id}),"
+            f"and(sender_id.eq.{user_id},receiver_id.eq.{my_id})"
+        ).order("created_at").execute().data
+
+        return jsonify(msgs)
+
+    except Exception:
+        return jsonify({"error": "Chyba při načítání zpráv"}), 500
 @app.route("/chat/<int:user_id>", methods=["GET", "POST"])
 def chat(user_id):
     if not logged():
