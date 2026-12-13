@@ -622,6 +622,7 @@ def follow(user_id):
     return safe_back("/search")
 
 
+
 # ---------------- PROFILY ----------------
 
 def profile_card(user, posts, followers, followed, profile_photo, own=False):
